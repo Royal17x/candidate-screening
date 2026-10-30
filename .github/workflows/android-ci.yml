@@ -39,6 +39,9 @@ jobs:
             android/gradle/wrapper/gradle-wrapper.properties
             android/gradle/gradle-daemon-jvm.properties
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
 
