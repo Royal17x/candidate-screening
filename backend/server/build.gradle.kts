@@ -1,0 +1,19 @@
+plugins {
+    kotlin("jvm") version "2.4.21"
+    application
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+application {
+    mainClass.set("com.aicodescreening.server.ApplicationKt")
+}
+
+val ktorVersion = "3.6.1"
+
+dependencies {
+    implementation("io.ktor:ktor-server-core:$ktorVersion")
+    implementation("io.ktor:ktor-server-netty:$ktorVersion")
+}
