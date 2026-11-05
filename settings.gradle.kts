@@ -16,4 +16,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "candidate-screening"
 
-include(":backend:server")
+include(
+    ":contracts",
+    ":backend:domain",
+    ":backend:application",
+    ":backend:infrastructure",
+    ":backend:server"
+)
