@@ -9,10 +9,12 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.log
 
 fun main() {
+    val config = loadServerConfig()
+
     embeddedServer(
         factory = Netty,
-        host = "127.0.0.1",
-        port = 8080
+        host = config.host,
+        port = config.port
     ) {
         module()
     }.start(wait = true)
