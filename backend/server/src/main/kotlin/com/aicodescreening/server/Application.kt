@@ -6,9 +6,9 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.application.Application
+import io.ktor.server.application.log
 
 fun main() {
-    println("AI Code Screening backend")
     embeddedServer(
         factory = Netty,
         host = "127.0.0.1",
@@ -19,6 +19,7 @@ fun main() {
 }
 
 fun Application.module() {
+    log.info("Настройка маршрутов приложения")
     routing {
         get("/health" ) {
             call.respondText("OK")
