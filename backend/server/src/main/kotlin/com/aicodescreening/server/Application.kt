@@ -7,17 +7,24 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.application.Application
 import io.ktor.server.application.log
+import com.aicodescreening.infrastructure.database.DatabaseConnection
+import com.aicodescreening.infrastructure.database.loadDatabaseConfig
 
 fun main() {
     val config = loadServerConfig()
+    val databaseConfig = loadDatabaseConfig()
 
-    embeddedServer(
-        factory = Netty,
-        host = config.host,
-        port = config.port
-    ) {
-        module()
-    }.start(wait = true)
+    DatabaseConnection(databaseConfig).use { database ->
+        database.migrate()
+
+        embeddedServer(
+            factory = Netty,
+            host = config.host,
+            port = config.port
+        ) {
+            module()
+        }.start(wait = true)
+    }
 }
 
 fun Application.module() {
