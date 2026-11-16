@@ -1,5 +1,5 @@
 plugins {
-    kotlin("jvm") version "2.4.21"
+    alias(libs.plugins.kotlin.jvm)
     application
 }
 
@@ -11,15 +11,18 @@ application {
     mainClass.set("com.aicodescreening.server.ApplicationKt")
 }
 
-val ktorVersion = "3.6.1"
-val logbackVersion = "1.6.6"
-
 dependencies {
-    implementation("io.ktor:ktor-server-core:$ktorVersion")
-    implementation("io.ktor:ktor-server-netty:$ktorVersion")
+    implementation(project(":contracts"))
+    implementation(project(":backend:domain"))
+    implementation(project(":backend:application"))
+    implementation(project(":backend:infrastructure"))
 
-    testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
+    implementation(libs.ktor.server.core)
+    implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.content.negotiation)
+    implementation(libs.ktor.serialization.kotlinx.json)
+    implementation(libs.logback.classic)
+
+    testImplementation(libs.ktor.server.test.host)
     testImplementation(kotlin("test-junit"))
-
-    implementation("ch.qos.logback:logback-classic:${logbackVersion}")
 }
