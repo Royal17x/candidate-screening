@@ -32,4 +32,4 @@ jobs:
           cache: gradle
 
       - name: Build and test
-        run: bash ./gradlew --no-daemon :backend:server:build
+        run: bash ./gradlew --no-daemon build
