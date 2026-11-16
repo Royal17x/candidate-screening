@@ -20,4 +20,8 @@ dependencies {
 
     runtimeOnly(libs.postgresql)
     runtimeOnly(libs.flyway.postgresql)
+
+    testImplementation(kotlin("test-junit"))
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.testcontainers.postgresql)
 }
