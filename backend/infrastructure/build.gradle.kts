@@ -10,6 +10,11 @@ dependencies {
     implementation(project(":backend:domain"))
     implementation(project(":backend:application"))
 
+    implementation(libs.exposed.core)
+    implementation(libs.exposed.jdbc)
+    implementation(libs.exposed.java.time)
+    implementation(libs.coroutines.core)
+
     implementation(libs.hikari)
     implementation(libs.flyway.core)
 
