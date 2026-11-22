@@ -13,3 +13,11 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Machine configuration and secrets
+.kotlin/
+keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
