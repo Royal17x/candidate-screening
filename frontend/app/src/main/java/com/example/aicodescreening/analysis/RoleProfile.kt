@@ -1,0 +1,55 @@
+package com.example.aicodescreening.analysis
+
+/**
+ * Профиль направления: какие файлы и темы важнее для выбранной должности.
+ * MVP анализирует только Kotlin-проекты, поэтому направления — Kotlin-роли.
+ */
+internal data class RoleProfile(
+    val key: String,
+    val title: String,
+    val pathHints: List<String>,
+    val topicWeights: Map<String, Double>
+) {
+    fun topicWeight(topicKey: String): Double = topicWeights[topicKey] ?: 0.5
+
+    companion object {
+        private val android = RoleProfile(
+            key = "android",
+            title = "Android",
+            pathHints = listOf("ui", "screen", "viewmodel", "data", "domain", "di", "feature", "presentation"),
+            topicWeights = mapOf(
+                "coroutines" to 1.0, "flow" to 1.0, "compose" to 1.0, "architecture" to 0.9,
+                "network" to 0.8, "database" to 0.8, "errors" to 0.8, "security" to 0.6, "testing" to 0.7
+            )
+        )
+
+        private val backend = RoleProfile(
+            key = "backend",
+            title = "Kotlin Backend",
+            pathHints = listOf("service", "controller", "repository", "domain", "api", "routes", "server", "db", "application"),
+            topicWeights = mapOf(
+                "coroutines" to 1.0, "database" to 1.0, "network" to 0.9, "errors" to 0.9,
+                "architecture" to 0.9, "security" to 0.9, "testing" to 0.8, "flow" to 0.5, "compose" to 0.1
+            )
+        )
+
+        private val multiplatform = RoleProfile(
+            key = "kmp",
+            title = "Kotlin Multiplatform",
+            pathHints = listOf("commonmain", "shared", "androidmain", "iosmain", "expect", "actual", "domain", "data"),
+            topicWeights = mapOf(
+                "coroutines" to 1.0, "architecture" to 1.0, "network" to 0.9, "flow" to 0.9,
+                "database" to 0.7, "errors" to 0.8, "compose" to 0.7, "testing" to 0.7, "security" to 0.5
+            )
+        )
+
+        fun from(role: String): RoleProfile {
+            val text = role.lowercase()
+            return when {
+                text.contains("multiplatform") || text.contains("kmp") -> multiplatform
+                text.contains("backend") || text.contains("бэк") || text.contains("сервер") -> backend
+                else -> android
+            }
+        }
+    }
+}

@@ -1,0 +1,42 @@
+package com.example.aicodescreening.data
+
+import android.content.Context
+import androidx.core.content.edit
+
+/** Локальные настройки: пройден ли онбординг, последняя ссылка и параметры анализа. */
+class AppPreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("ai_code_screening", Context.MODE_PRIVATE)
+
+    var onboardingDone: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING, false)
+        set(value) = prefs.edit { putBoolean(KEY_ONBOARDING, value) }
+
+    var lastRepositoryUrl: String
+        get() = prefs.getString(KEY_REPO, "").orEmpty()
+        set(value) = prefs.edit { putString(KEY_REPO, value) }
+
+    var settings: AnalysisSettings
+        get() = AnalysisSettings(
+            role = prefs.getString("role", null)?.takeIf { it in Roles.all } ?: Roles.default,
+            level = Level.entries.firstOrNull { it.name == prefs.getString("level", null) } ?: Level.MIDDLE,
+            analyzeReadme = prefs.getBoolean("readme", true),
+            factors = AnalysisFactors(
+                structure = prefs.getBoolean("f_structure", true),
+                technologies = prefs.getBoolean("f_tech", true),
+                roleHotspots = prefs.getBoolean("f_hotspots", true)
+            )
+        )
+        set(value) = prefs.edit {
+            putString("role", value.role)
+            putString("level", value.level.name)
+            putBoolean("readme", value.analyzeReadme)
+            putBoolean("f_structure", value.factors.structure)
+            putBoolean("f_tech", value.factors.technologies)
+            putBoolean("f_hotspots", value.factors.roleHotspots)
+        }
+
+    private companion object {
+        const val KEY_ONBOARDING = "onboarding_done"
+        const val KEY_REPO = "last_repository"
+    }
+}
