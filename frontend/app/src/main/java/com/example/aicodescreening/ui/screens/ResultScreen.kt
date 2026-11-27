@@ -1,0 +1,282 @@
+package com.example.aicodescreening.ui.screens
+
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.example.aicodescreening.R
+import com.example.aicodescreening.data.Analysis
+import com.example.aicodescreening.data.SampleData
+import com.example.aicodescreening.data.SkillAssessment
+import com.example.aicodescreening.data.SkillStatus
+import com.example.aicodescreening.ui.components.AppTopBar
+import com.example.aicodescreening.ui.components.DrawableIcon
+import com.example.aicodescreening.ui.components.IconTile
+import com.example.aicodescreening.ui.components.MetadataChip
+import com.example.aicodescreening.ui.components.OutlinedPillButton
+import com.example.aicodescreening.ui.components.PrimaryButton
+import com.example.aicodescreening.ui.components.SectionHeading
+import com.example.aicodescreening.ui.components.elevatedCard
+import com.example.aicodescreening.ui.components.toneColors
+import com.example.aicodescreening.ui.theme.AICodeScreeningTheme
+import com.example.aicodescreening.ui.theme.Accent
+import com.example.aicodescreening.ui.theme.AccentContainer
+import com.example.aicodescreening.ui.theme.Background
+import com.example.aicodescreening.ui.theme.NumberMedium
+import com.example.aicodescreening.ui.theme.OnSuccessContainer
+import com.example.aicodescreening.ui.theme.OnSurface
+import com.example.aicodescreening.ui.theme.OnSurfaceVariant
+import com.example.aicodescreening.ui.theme.OnWarningContainer
+import com.example.aicodescreening.ui.theme.OutlineVariant
+import com.example.aicodescreening.ui.theme.Primary
+import com.example.aicodescreening.ui.theme.PrimaryContainer
+import com.example.aicodescreening.ui.theme.SuccessContainer
+import com.example.aicodescreening.ui.theme.SurfaceContainerLow
+import java.time.Duration
+import java.time.Instant
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ResultScreen(
+    analysis: Analysis,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onPlaces: () -> Unit,
+    onComplexPlaces: () -> Unit,
+    onQuestions: () -> Unit,
+    onStructure: () -> Unit,
+    onSkills: () -> Unit,
+    onExportPdf: () -> Unit,
+    onNewAnalysis: () -> Unit
+) {
+    val result = analysis.result ?: return
+    Column(Modifier.fillMaxSize().background(Background)) {
+        AppTopBar(
+            title = "Результат анализа",
+            onBack = onBack,
+            actionIcon = R.drawable.ic_search,
+            actionDescription = "Поиск по ключевым местам",
+            onAction = onSearch
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Сводка по репозиторию.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .elevatedCard()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IconTile(R.drawable.ic_circle_check_big, SuccessContainer, size = 48.dp, iconSize = 28.dp, corner = 16.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            analysis.repository.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = OnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            listOfNotNull(
+                                analysis.repository.owner,
+                                analysis.repository.branch,
+                                analysis.repository.shortSha?.let { "коммит $it" },
+                                relativeTime(analysis.repository.pushedAt)
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnSurfaceVariant
+                        )
+                    }
+                    MetadataChip("Готово", SuccessContainer, OnSuccessContainer)
+                }
+                if (result.technologies.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        result.technologies.forEach { tech ->
+                            Box(
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .border(1.dp, OutlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(tech, style = MaterialTheme.typography.labelLarge, color = OnSurface)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Метрики.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric(R.drawable.ic_files, result.metrics.files.toString(), "файлов", Primary, onStructure, Modifier.weight(1f))
+                Metric(R.drawable.ic_code_2, result.metrics.hotspots.toString(), "ключевых мест", Primary, onPlaces, Modifier.weight(1f))
+                Metric(R.drawable.ic_braces, result.metrics.complexHotspots.toString(), "сложных мест", OnWarningContainer, onComplexPlaces, Modifier.weight(1f))
+                Metric(R.drawable.ic_messages_square, result.metrics.questions.toString(), "вопросов", Accent, onQuestions, Modifier.weight(1f))
+            }
+
+            // Матрица навыков по рубрике роли.
+            SkillsSummary(result.skills, result.rubricVersion, onSkills)
+
+            // Краткое резюме.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AccentContainer, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DrawableIcon(R.drawable.ic_sparkles, 20.dp)
+                    Text("Краткое резюме", style = MaterialTheme.typography.titleMedium, color = Accent)
+                }
+                Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
+                if (result.signals.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        result.signals.forEach { signal ->
+                            val (container, content) = toneColors(signal.tone)
+                            MetadataChip(signal.label, container, content)
+                        }
+                    }
+                }
+                Text(
+                    "Результат — подсказка для интервьюера. Решение о кандидате принимает человек.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnSurfaceVariant
+                )
+            }
+
+            SectionHeading("Рекомендуемый следующий шаг", "Начните с самых релевантных мест")
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                PrimaryButton("К ключевым местам", R.drawable.ic_play, onPlaces, large = false)
+                OutlinedPillButton(
+                    "${result.metrics.questions} ${questionsWord(result.metrics.questions)} для интервью",
+                    onClick = onQuestions,
+                    icon = R.drawable.ic_star_circle
+                )
+                OutlinedPillButton("Экспорт в PDF", onClick = onExportPdf, icon = R.drawable.ic_file_text)
+                TextButton(onClick = onNewAnalysis) { Text("Новый анализ", color = Primary) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SkillsSummary(skills: List<SkillAssessment>, rubricVersion: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .elevatedCard()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        IconTile(R.drawable.ic_target, PrimaryContainer, iconSize = 22.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Матрица навыков", style = MaterialTheme.typography.titleMedium, color = OnSurface)
+            Text("Рубрика $rubricVersion · навыков: ${skills.size}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SkillStatus.entries.forEach { status ->
+                    val count = skills.count { it.status == status }
+                    if (count > 0) {
+                        val (container, content) = skillStatusColors(status)
+                        MetadataChip("${status.title}: $count", container, content)
+                    }
+                }
+            }
+        }
+        DrawableIcon(R.drawable.ic_chevron_open, 24.dp)
+    }
+}
+
+@Composable
+private fun Metric(
+    icon: Int,
+    value: String,
+    label: String,
+    valueColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    iconTint: Color? = valueColor
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 96.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceContainerLow)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        DrawableIcon(icon, 18.dp, tint = iconTint)
+        Text(value, style = NumberMedium, color = valueColor, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+    }
+}
+
+internal fun questionsWord(count: Int): String {
+    val mod100 = count % 100
+    val mod10 = count % 10
+    return when {
+        mod100 in 11..14 -> "вопросов"
+        mod10 == 1 -> "вопрос"
+        mod10 in 2..4 -> "вопроса"
+        else -> "вопросов"
+    }
+}
+
+internal fun relativeTime(iso: String?): String? {
+    val instant = iso?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
+    val minutes = Duration.between(instant, Instant.now()).toMinutes().coerceAtLeast(0)
+    return when {
+        minutes < 1 -> "только что"
+        minutes < 60 -> "$minutes мин назад"
+        minutes < 60 * 24 -> "${minutes / 60} ч назад"
+        else -> "${minutes / (60 * 24)} дн назад"
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915)
+@Composable
+private fun ResultPreview() {
+    AICodeScreeningTheme {
+        ResultScreen(SampleData.completed, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    }
+}

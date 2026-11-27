@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Экспорт из Figma-макета AI Code Screening -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="18"
+    android:viewportHeight="18">
+    <path
+        android:pathData="M7.1627 13.5L2.8877 9.225L3.95645 8.15625L7.1627 11.3625L14.0439 4.48125L15.1127 5.55L7.1627 13.5Z"
+        android:fillColor="#454559" />
+</vector>
