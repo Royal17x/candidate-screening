@@ -17,6 +17,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.ktor.client.request.get
+import io.ktor.client.request.post
 
 class SessionRoutesTest {
     @Test
@@ -51,5 +53,34 @@ class SessionRoutesTest {
         assertEquals(saved.expiresAt.toString(), body.getValue("expiresAt").jsonPrimitive.content)
         assertEquals(tokens.hash(token), saved.tokenHash)
         assertEquals(setOf("sessionId", "sessionToken", "expiresAt"), body.keys)
+    }
+    @Test
+    fun rejectsRequestsAboveSessionLimit() = testApplication {
+        var createdSessions = 0
+        val repository = object : SessionRepository {
+            override suspend fun create(session: Session) {
+                createdSessions++
+            }
+        }
+
+        application {
+            module(
+                CreateSession(repository, SecureSessionTokens()),
+                sessionRequestsPerHour = 1
+            )
+        }
+
+        assertEquals(HttpStatusCode.Created, client.post("/v1/sessions").status)
+
+        val response = client.post("/v1/sessions")
+
+        assertEquals(HttpStatusCode.TooManyRequests, response.status)
+        val retryAfter = assertNotNull(response.headers[HttpHeaders.RetryAfter]?.toLongOrNull())
+        assertTrue(retryAfter in 1..3600)
+
+        val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+        assertEquals("RATE_LIMIT_EXCEEDED", body.getValue("code").jsonPrimitive.content)
+        assertEquals(1, createdSessions)
+        assertEquals(HttpStatusCode.OK, client.get("/health").status)
     }
 }
