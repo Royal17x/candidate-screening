@@ -6,6 +6,7 @@ import org.flywaydb.core.Flyway
 import com.aicodescreening.application.session.SessionRepository
 import com.aicodescreening.infrastructure.session.PostgresSessionRepository
 import org.jetbrains.exposed.v1.jdbc.Database
+import com.aicodescreening.application.session.ActiveSessionRepository
 
 class DatabaseConnection(
     config: DatabaseConfig
@@ -36,6 +37,10 @@ class DatabaseConnection(
     }
 
     fun sessionRepository(): SessionRepository {
+        return PostgresSessionRepository(database)
+    }
+
+    fun activeSessionRepository(): ActiveSessionRepository {
         return PostgresSessionRepository(database)
     }
 
