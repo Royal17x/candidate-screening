@@ -19,6 +19,10 @@ internal object AnalysisJobsTable : Table("analysis_jobs") {
     val analysisId = javaUUID("analysis_id")
     val status = text("status")
     val nextAttemptAt = timestampWithTimeZone("next_attempt_at")
+    val attempts = integer("attempts").default(0)
+    val leaseUntil = timestampWithTimeZone("lease_until").nullable()
+    val leaseToken = javaUUID("lease_token").nullable()
+    val cancelRequestedAt = timestampWithTimeZone("cancel_requested_at").nullable()
 }
 
 internal object IdempotencyRecordsTable : Table("idempotency_records") {
