@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.exposed.java.time)
     implementation(libs.coroutines.core)
 
+    implementation(libs.exposed.json)
     implementation(libs.hikari)
     implementation(libs.flyway.core)
 

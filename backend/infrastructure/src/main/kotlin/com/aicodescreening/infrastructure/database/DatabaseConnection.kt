@@ -7,6 +7,8 @@ import com.aicodescreening.application.session.SessionRepository
 import com.aicodescreening.infrastructure.session.PostgresSessionRepository
 import org.jetbrains.exposed.v1.jdbc.Database
 import com.aicodescreening.application.session.ActiveSessionRepository
+import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.infrastructure.analysis.PostgresAnalysisRepository
 
 class DatabaseConnection(
     config: DatabaseConfig
@@ -42,6 +44,10 @@ class DatabaseConnection(
 
     fun activeSessionRepository(): ActiveSessionRepository {
         return PostgresSessionRepository(database)
+    }
+
+    fun analysisRepository(): AnalysisRepository {
+        return PostgresAnalysisRepository(database)
     }
 
     override fun close() {

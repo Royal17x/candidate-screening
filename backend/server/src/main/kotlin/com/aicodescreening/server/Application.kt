@@ -1,4 +1,6 @@
 package com.aicodescreening.server
+import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.server.analysis.analysisRoutes
 
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
@@ -39,12 +41,12 @@ fun main() {
             port = config.port
         ) {
             configureSessionAuthentication(authenticateSession)
-            module()
+            module(analysisRepository = database.analysisRepository())
         }.start(wait = true)
     }
 }
 
-fun Application.module() {
+fun Application.module(analysisRepository: AnalysisRepository? = null) {
     log.info("Настройка маршрутов приложения")
     install(StatusPages) {
         status(HttpStatusCode.Unauthorized) { call, status ->
@@ -66,6 +68,9 @@ fun Application.module() {
     routing {
         get("/health" ) {
             call.respondText("OK")
+        }
+        if (analysisRepository != null) {
+            analysisRoutes(analysisRepository)
         }
     }
 }
