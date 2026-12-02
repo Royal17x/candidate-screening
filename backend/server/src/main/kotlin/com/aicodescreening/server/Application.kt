@@ -1,27 +1,34 @@
 package com.aicodescreening.server
-import com.aicodescreening.application.analysis.AnalysisRepository
-import com.aicodescreening.server.analysis.analysisRoutes
 
+import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.session.AuthenticateSession
+import com.aicodescreening.application.session.CreateSession
+import com.aicodescreening.contracts.error.ApiError
+import com.aicodescreening.infrastructure.database.DatabaseConnection
+import com.aicodescreening.infrastructure.database.loadDatabaseConfig
+import com.aicodescreening.infrastructure.session.SecureSessionTokens
+import com.aicodescreening.server.analysis.analysisRoutes
+import com.aicodescreening.server.session.configureSessionAuthentication
+import com.aicodescreening.server.session.sessionRoutes
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.install
+import io.ktor.server.application.log
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.ratelimit.RateLimit
+import io.ktor.server.plugins.ratelimit.RateLimitName
+import io.ktor.server.plugins.ratelimit.rateLimit
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.path
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import io.ktor.server.application.Application
-import io.ktor.server.application.log
-import com.aicodescreening.infrastructure.database.DatabaseConnection
-import com.aicodescreening.infrastructure.database.loadDatabaseConfig
-import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.install
-import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import com.aicodescreening.application.session.AuthenticateSession
-import com.aicodescreening.contracts.error.ApiError
-import com.aicodescreening.infrastructure.session.SecureSessionTokens
-import com.aicodescreening.server.session.configureSessionAuthentication
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.plugins.statuspages.StatusPages
-import io.ktor.server.response.respond
 import java.util.UUID
+import kotlin.time.Duration.Companion.hours
 
 fun main() {
     val config = loadServerConfig()
@@ -30,24 +37,40 @@ fun main() {
     DatabaseConnection(databaseConfig).use { database ->
         database.migrate()
 
-        val authenticateSession = AuthenticateSession(
-            database.activeSessionRepository(),
-            SecureSessionTokens()
-        )
+        val tokens = SecureSessionTokens()
+        val createSession = CreateSession(database.sessionRepository(), tokens)
+        val authenticateSession = AuthenticateSession(database.activeSessionRepository(), tokens)
 
-        embeddedServer(
-            factory = Netty,
-            host = config.host,
-            port = config.port
-        ) {
+        embeddedServer(Netty, host = config.host, port = config.port) {
             configureSessionAuthentication(authenticateSession)
-            module(analysisRepository = database.analysisRepository())
+            module(
+                createSession = createSession,
+                sessionRequestsPerHour = config.sessionRequestsPerHour,
+                analysisRepository = database.analysisRepository()
+            )
         }.start(wait = true)
     }
 }
 
-fun Application.module(analysisRepository: AnalysisRepository? = null) {
+fun Application.module(
+    createSession: CreateSession? = null,
+    sessionRequestsPerHour: Int = DEFAULT_SESSION_REQUESTS_PER_HOUR,
+    analysisRepository: AnalysisRepository? = null
+) {
     log.info("Настройка маршрутов приложения")
+
+    install(ContentNegotiation) {
+        json()
+    }
+
+    val sessionLimit = RateLimitName("session-creation")
+    install(RateLimit) {
+        register(sessionLimit) {
+            rateLimiter(limit = sessionRequestsPerHour, refillPeriod = 1.hours)
+            requestKey { call -> call.request.local.remoteAddress }
+        }
+    }
+
     install(StatusPages) {
         status(HttpStatusCode.Unauthorized) { call, status ->
             call.respond(
@@ -61,14 +84,34 @@ fun Application.module(analysisRepository: AnalysisRepository? = null) {
                 )
             )
         }
+
+        status(HttpStatusCode.TooManyRequests) { call, status ->
+            if (call.request.path() == "/v1/sessions") {
+                call.respond(
+                    status,
+                    ApiError(
+                        code = "RATE_LIMIT_EXCEEDED",
+                        message = "Слишком много запросов. Попробуйте позже.",
+                        retryable = true,
+                        requestId = UUID.randomUUID().toString(),
+                        fieldErrors = emptyList()
+                    )
+                )
+            }
+        }
     }
-    install(ContentNegotiation) {
-        json()
-    }
+
     routing {
-        get("/health" ) {
+        get("/health") {
             call.respondText("OK")
         }
+
+        if (createSession != null) {
+            rateLimit(sessionLimit) {
+                sessionRoutes(createSession)
+            }
+        }
+
         if (analysisRepository != null) {
             analysisRoutes(analysisRepository)
         }
