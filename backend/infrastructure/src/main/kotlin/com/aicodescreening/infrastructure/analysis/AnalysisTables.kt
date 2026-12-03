@@ -13,6 +13,14 @@ internal object AnalysesTable : Table("analyses") {
     val settingsSnapshot = jsonb<String>("settings_snapshot", { it }, { it })
     val status = text("status")
     val createdAt = timestampWithTimeZone("created_at")
+    val stage = text("stage").nullable()
+    val progressPercent = integer("progress_percent").default(0)
+    val failureCode = text("failure_code").nullable()
+    val repositoryBranch = text("repository_branch").nullable()
+    val commitSha = text("commit_sha").nullable()
+    val treeSha = text("tree_sha").nullable()
+    val treeReady = bool("tree_ready").default(false)
+    val treeTruncated = bool("tree_truncated").default(false)
 }
 
 internal object AnalysisJobsTable : Table("analysis_jobs") {
@@ -30,4 +38,13 @@ internal object IdempotencyRecordsTable : Table("idempotency_records") {
     val key = javaUUID("idempotency_key")
     val analysisId = javaUUID("analysis_id")
     val requestHash = binary("request_hash")
+}
+
+internal object RepositoryTreeEntriesTable : Table("repository_tree_entries") {
+    val analysisId = javaUUID("analysis_id")
+    val path = text("path")
+    val kind = text("kind")
+    val mode = text("mode")
+    val objectSha = text("object_sha")
+    val sizeBytes = long("size_bytes").nullable()
 }
