@@ -8,6 +8,7 @@ kotlin {
 
 dependencies {
     implementation(project(":backend:domain"))
+    implementation(libs.coroutines.core)
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.coroutines.test)
 }

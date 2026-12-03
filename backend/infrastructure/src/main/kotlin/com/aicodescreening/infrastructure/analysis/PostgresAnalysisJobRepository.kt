@@ -2,6 +2,10 @@ package com.aicodescreening.infrastructure.analysis
 
 import com.aicodescreening.application.analysis.AnalysisJobRepository
 import com.aicodescreening.application.analysis.ClaimedAnalysisJob
+import com.aicodescreening.application.analysis.RepositoryRevision
+import com.aicodescreening.application.analysis.RepositoryTree
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.batchInsert
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -27,9 +31,12 @@ internal class PostgresAnalysisJobRepository(
 
             val job = AnalysisJobsTable.selectAll()
                 .where {
-                    (AnalysisJobsTable.status eq "QUEUED") and
-                            (AnalysisJobsTable.nextAttemptAt lessEq now) and
-                            AnalysisJobsTable.cancelRequestedAt.isNull()
+                    val queued = (AnalysisJobsTable.status eq "QUEUED") and
+                            (AnalysisJobsTable.nextAttemptAt lessEq now)
+                    val expired = (AnalysisJobsTable.status eq "RUNNING") and
+                            (AnalysisJobsTable.leaseUntil lessEq now)
+
+                    (queued or expired) and AnalysisJobsTable.cancelRequestedAt.isNull()
                 }
                 .orderBy(
                     AnalysisJobsTable.nextAttemptAt to SortOrder.ASC,
@@ -44,6 +51,14 @@ internal class PostgresAnalysisJobRepository(
                 .singleOrNull() ?: return@transaction null
 
             val analysisId = job[AnalysisJobsTable.analysisId]
+            if (job[AnalysisJobsTable.attempts] >= 3) {
+                closeAsFailed(analysisId, "JOB_RECOVERY_LIMIT")
+                return@transaction null
+            }
+
+            val analysis = AnalysesTable.selectAll()
+                .where { AnalysesTable.id eq analysisId }
+                .single()
             val token = UUID.randomUUID()
 
             AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq analysisId }) {
@@ -55,9 +70,107 @@ internal class PostgresAnalysisJobRepository(
 
             AnalysesTable.update({ AnalysesTable.id eq analysisId }) {
                 it[status] = "RUNNING"
+                it[stage] = "FETCHING"
             }
 
-            ClaimedAnalysisJob(analysisId, token)
+            ClaimedAnalysisJob(
+                analysisId = analysisId,
+                leaseToken = token,
+                repositoryUrl = analysis[AnalysesTable.repositoryUrl],
+                revision = analysis[AnalysesTable.commitSha]?.let { commitSha ->
+                    RepositoryRevision(
+                        branch = checkNotNull(analysis[AnalysesTable.repositoryBranch]),
+                        commitSha = commitSha,
+                        treeSha = checkNotNull(analysis[AnalysesTable.treeSha])
+                    )
+                }
+            )
         }
     }
+    override suspend fun renew(job: ClaimedAnalysisJob): Boolean = withLease(job) {
+        AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq job.analysisId }) {
+            it[leaseUntil] = OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(60)
+        }
+    }
+
+    override suspend fun saveRevision(
+        job: ClaimedAnalysisJob,
+        revision: RepositoryRevision
+    ): Boolean = withLease(job) {
+        AnalysesTable.update({ AnalysesTable.id eq job.analysisId }) {
+            it[repositoryBranch] = revision.branch
+            it[commitSha] = revision.commitSha
+            it[treeSha] = revision.treeSha
+        }
+    }
+
+    override suspend fun publishTree(
+        job: ClaimedAnalysisJob,
+        tree: RepositoryTree
+    ): Boolean = withLease(job) {
+        if (tree.entries.isNotEmpty()) {
+            RepositoryTreeEntriesTable.batchInsert(tree.entries) { entry ->
+                this[RepositoryTreeEntriesTable.analysisId] = job.analysisId
+                this[RepositoryTreeEntriesTable.path] = entry.path
+                this[RepositoryTreeEntriesTable.kind] = entry.kind
+                this[RepositoryTreeEntriesTable.mode] = entry.mode
+                this[RepositoryTreeEntriesTable.objectSha] = entry.objectSha
+                this[RepositoryTreeEntriesTable.sizeBytes] = entry.sizeBytes
+            }
+        }
+
+        AnalysesTable.update({ AnalysesTable.id eq job.analysisId }) {
+            it[status] = "PARTIAL"
+            it[stage] = "STRUCTURE"
+            it[progressPercent] = 25
+            it[treeReady] = true
+            it[treeTruncated] = tree.truncated
+        }
+
+        AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq job.analysisId }) {
+            it[status] = "COMPLETED"
+            it[leaseToken] = null
+            it[leaseUntil] = null
+        }
+    }
+
+    override suspend fun fail(job: ClaimedAnalysisJob, code: String): Boolean =
+        withLease(job) {
+            closeAsFailed(job.analysisId, code)
+        }
+
+    private fun closeAsFailed(analysisId: UUID, code: String) {
+        AnalysesTable.update({ AnalysesTable.id eq analysisId }) {
+            it[status] = "FAILED"
+            it[failureCode] = code
+        }
+
+        AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq analysisId }) {
+            it[status] = "FAILED"
+            it[leaseToken] = null
+            it[leaseUntil] = null
+        }
+    }
+
+    private suspend fun withLease(job: ClaimedAnalysisJob, action: () -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            transaction(db = database) {
+                val current = AnalysisJobsTable.selectAll()
+                    .where { AnalysisJobsTable.analysisId eq job.analysisId }
+                    .forUpdate()
+                    .singleOrNull() ?: return@transaction false
+
+                val now = OffsetDateTime.now(ZoneOffset.UTC)
+                if (current[AnalysisJobsTable.status] != "RUNNING" ||
+                    current[AnalysisJobsTable.leaseToken] != job.leaseToken ||
+                    current[AnalysisJobsTable.leaseUntil]?.isAfter(now) != true ||
+                    current[AnalysisJobsTable.cancelRequestedAt] != null
+                ) {
+                    return@transaction false
+                }
+
+                action()
+                true
+            }
+        }
 }

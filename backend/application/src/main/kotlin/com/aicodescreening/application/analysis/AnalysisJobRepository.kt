@@ -4,9 +4,15 @@ import java.util.UUID
 
 data class ClaimedAnalysisJob(
     val analysisId: UUID,
-    val leaseToken: UUID
+    val leaseToken: UUID,
+    val repositoryUrl: String,
+    val revision: RepositoryRevision?
 )
 
 interface AnalysisJobRepository {
     suspend fun claimNext(): ClaimedAnalysisJob?
+    suspend fun renew(job: ClaimedAnalysisJob): Boolean
+    suspend fun saveRevision(job: ClaimedAnalysisJob, revision: RepositoryRevision): Boolean
+    suspend fun publishTree(job: ClaimedAnalysisJob, tree: RepositoryTree): Boolean
+    suspend fun fail(job: ClaimedAnalysisJob, code: String): Boolean
 }

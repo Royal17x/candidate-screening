@@ -76,6 +76,10 @@ class PostgresAnalysisJobRepositoryTest {
                     "RUNNING",
                     analyses.findByOwnerAndId(ownerId, created.analysis.id)?.status
                 )
+                val winner = claimed.single()
+                val stale = winner.copy(leaseToken = UUID.randomUUID())
+                assertEquals(false, jobs.fail(stale, "TEST_FAILURE"))
+                assertEquals(true, jobs.renew(winner))
             }
         }
     }
