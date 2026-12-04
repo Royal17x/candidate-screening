@@ -1,0 +1,202 @@
+package com.example.aicodescreening.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class Level(val title: String) { JUNIOR("Junior"), MIDDLE("Middle"), SENIOR("Senior") }
+
+@Serializable
+enum class AnalysisStatus { QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED }
+
+@Serializable
+enum class StageState { DONE, ACTIVE, PENDING }
+
+@Serializable
+enum class Tone { POSITIVE, WARNING, NEUTRAL }
+
+@Serializable
+enum class Complexity(val title: String) { HIGH("Высокая"), MEDIUM("Средняя"), LOW("Низкая") }
+
+@Serializable
+data class AnalysisFactors(
+    val structure: Boolean = true,
+    val technologies: Boolean = true,
+    val roleHotspots: Boolean = true
+)
+
+/** Направления для выпадающего списка «Должность». MVP анализирует только Kotlin-проекты. */
+object Roles {
+    val all: List<String> = listOf(
+        "Android-разработчик",
+        "Kotlin Backend-разработчик",
+        "Kotlin Multiplatform-разработчик"
+    )
+    val default: String = all.first()
+}
+
+/** Настройки анализа: экраны «Новый анализ» и «Настройки анализа». */
+@Serializable
+data class AnalysisSettings(
+    val role: String = Roles.default,
+    val level: Level = Level.MIDDLE,
+    val analyzeReadme: Boolean = true,
+    val factors: AnalysisFactors = AnalysisFactors()
+)
+
+@Serializable
+data class RepositoryInfo(
+    val owner: String,
+    val name: String,
+    val url: String,
+    val branch: String?,
+    val pushedAt: String?,
+    /** Коммит, на котором выполнен анализ: все строки кода в отчёте взяты из этого снимка. */
+    val commitSha: String? = null
+) {
+    val shortSha: String? get() = commitSha?.take(7)
+
+    /** Ссылка на строки файла в том же снимке (AC-02). */
+    fun fileUrl(path: String, startLine: Int, endLine: Int): String =
+        "$url/blob/${commitSha ?: branch ?: "HEAD"}/$path#L$startLine-L$endLine"
+}
+
+/** Статус навыка в матрице. «Недостаточно данных» — не нулевая оценка, а отсутствие свидетельств (AC-03). */
+@Serializable
+enum class SkillStatus(val title: String) {
+    CONFIRMED("Подтверждено"),
+    DISCUSS("Обсудить"),
+    INSUFFICIENT("Недостаточно данных")
+}
+
+/** Свидетельство навыка: критерий → файл и строки кода → объяснение → вопрос. */
+@Serializable
+data class Evidence(
+    val criterion: String,
+    val explanation: String,
+    val path: String,
+    val startLine: Int,
+    val endLine: Int,
+    val code: List<CodeLine>,
+    val question: String
+)
+
+@Serializable
+data class SkillAssessment(
+    val id: String,
+    val title: String,
+    val description: String,
+    val status: SkillStatus,
+    val reason: String,
+    val evidence: List<Evidence>
+)
+
+/** Отметка интервьюера по ответу кандидата. */
+@Serializable
+enum class AnswerMark(val title: String) {
+    NONE("Не задан"),
+    GOOD("Ответил уверенно"),
+    PARTIAL("Частично"),
+    WEAK("Не ответил")
+}
+
+/** Заметка к вопросу: отметка ответа, текст и исключение из плана интервью. */
+@Serializable
+data class QuestionNote(
+    val mark: AnswerMark = AnswerMark.NONE,
+    val text: String = "",
+    val excluded: Boolean = false
+)
+
+@Serializable
+data class Stage(val key: String, val title: String, val description: String, val state: StageState)
+
+@Serializable
+data class Signal(val label: String, val tone: Tone)
+
+@Serializable
+data class CodeLine(val number: Int, val text: String, val highlighted: Boolean)
+
+@Serializable
+data class Hotspot(
+    val id: String,
+    val title: String,
+    val path: String,
+    val description: String,
+    val whyImportant: String,
+    val complexity: Complexity,
+    val roleRelevance: Int,
+    val language: String,
+    val startLine: Int,
+    val endLine: Int,
+    val code: List<CodeLine>,
+    val topics: List<String>
+) {
+    val fileName: String get() = path.substringAfterLast('/')
+}
+
+@Serializable
+data class Question(
+    val id: String,
+    val number: Int,
+    val text: String,
+    val category: String,
+    val file: String,
+    val hotspotId: String?
+)
+
+@Serializable
+data class Entry(val path: String, val isDirectory: Boolean, val size: Long)
+
+@Serializable
+data class Metrics(
+    val files: Int,
+    val directories: Int,
+    val sizeBytes: Long,
+    val hotspots: Int,
+    /** Участки с высокой сложностью — о них стоит спросить в первую очередь. */
+    val complexHotspots: Int,
+    val questions: Int
+)
+
+@Serializable
+data class AnalysisResult(
+    /** Версия рубрики навыков, по которой построена матрица (NFR-06). */
+    val rubricVersion: String,
+    val skills: List<SkillAssessment>,
+    val summary: String,
+    val levelFit: String,
+    val strengths: List<String>,
+    val weaknesses: List<String>,
+    val signals: List<Signal>,
+    val technologies: List<String>,
+    val metrics: Metrics,
+    val hotspots: List<Hotspot>,
+    val questions: List<Question>,
+    val estimatedInterviewMinutes: Int,
+    val entries: List<Entry>,
+    val usedLanguageModel: Boolean
+)
+
+@Serializable
+data class ApiError(val code: String, val message: String, val example: String? = null)
+
+@Serializable
+data class Analysis(
+    val id: String,
+    val status: AnalysisStatus,
+    val progress: Int,
+    val filesTotal: Int,
+    val filesProcessed: Int,
+    val elapsedSeconds: Long,
+    val repository: RepositoryInfo,
+    val role: String,
+    val level: Level,
+    val stages: List<Stage>,
+    val liveInsight: String?,
+    val error: ApiError?,
+    val result: AnalysisResult?,
+    val createdAt: String
+) {
+    val isFinished: Boolean
+        get() = status == AnalysisStatus.COMPLETED || status == AnalysisStatus.FAILED || status == AnalysisStatus.CANCELLED
+}

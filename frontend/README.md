@@ -35,18 +35,25 @@ Kotlin · Jetpack Compose · Material 3 · ViewModel · корутины · kotl
 HttpURLConnection + org.json (GitHub) · android.graphics.pdf (экспорт)
 
 ```
-app/src/main/java/com/example/aicodescreening/
-  MainActivity.kt          корневой экран, нижняя навигация, обработка «Назад»
-  AppViewModel.kt          состояние, навигация, запуск и отмена анализа
-  analysis/                анализ на устройстве: снимок коммита с GitHub, рубрики навыков (Rubric.kt),
-                           эвристики ключевых мест, вопросы,
-                           CodeAnalysisClient — необязательное уточнение языковой моделью
-  data/                    модели, настройки, история и заметки (HistoryStore), проверка ссылки
-  report/                  экспорт отчёта в PDF
-  ui/theme/                палитра и типографика из макета
-  ui/components/           общие элементы: top bar, нижняя навигация, чипы, кнопки,
-                           выпадающий список должности, выбор уровня
-  ui/screens/              экраны
+app/src/
+├── main/
+│   ├── kotlin/com/example/aicodescreening/
+│   │   ├── MainActivity.kt           входная точка приложения и выбор экрана
+│   │   ├── presentation/            экраны, состояние интерфейса и общие компоненты
+│   │   │   ├── screens/              экраны приложения
+│   │   │   ├── components/           общие кнопки, поля и блоки кода
+│   │   │   └── theme/                цвета и типографика
+│   │   ├── repositoryanalysis/       проверка ссылки, анализ и вопросы
+│   │   │   ├── github/               загрузка и чтение снимка репозитория
+│   │   │   └── skills/               рубрики и проверка навыков
+│   │   ├── model/                    модели для анализа и отчёта
+│   │   ├── storage/                  локальные настройки, история и заметки
+│   │   ├── pdf/                      экспорт отчёта в PDF
+│   │   └── preview/                  примеры данных для предпросмотра в IDE
+│   ├── res/                          иконки и другие ресурсы Android
+│   └── AndroidManifest.xml            точка входа приложения и разрешения
+├── test/kotlin/                       юнит-тесты
+└── androidTest/kotlin/                тесты для устройства или эмулятора
 ```
 
 ## Запуск
@@ -115,5 +122,5 @@ llm.model=claude-sonnet-5-5
 bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-Юнит-тесты лежат в `app/src/test/`, тест на устройстве — в `app/src/androidTest/`.
+Юнит-тесты лежат в `app/src/test/kotlin/`, тест на устройстве — в `app/src/androidTest/kotlin/`.
 APK после сборки появится в `app/build/outputs/apk/debug/app-debug.apk`.
