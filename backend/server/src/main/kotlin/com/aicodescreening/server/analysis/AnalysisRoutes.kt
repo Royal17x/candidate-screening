@@ -10,6 +10,8 @@ import com.aicodescreening.contracts.analysis.CreateAnalysisResponse
 import com.aicodescreening.contracts.analysis.RepositoryAccessMode
 import com.aicodescreening.contracts.error.ApiError
 import com.aicodescreening.contracts.error.FieldError
+import com.aicodescreening.contracts.analysis.AnalysisTreeEntry
+import com.aicodescreening.contracts.analysis.AnalysisTreeResponse
 import com.aicodescreening.server.session.SESSION_AUTH
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -144,10 +146,64 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository) {
                     analysisId = analysis.id.toString(),
                     status = AnalysisStatus.valueOf(analysis.status),
                     createdAt = analysis.createdAt.toString(),
-                    stage = null,
-                    progressPercent = 0,
+                    stage = analysis.stage,
+                    progressPercent = analysis.progressPercent,
                     cancelRequested = false,
-                    warnings = emptyList()
+                    warnings = if (analysis.status == "PARTIAL") {
+                        listOf("Дерево репозитория готово. Отчёт пока недоступен.")
+                    } else {
+                        emptyList()
+                    },
+                    failureCode = analysis.failureCode
+                )
+            )
+        }
+
+        get("/v1/analyses/{id}/tree") {
+            val id = parseAnalysisId(call.parameters["id"])
+            val owner = call.ownerSessionId()
+
+            if (id == null || repository.findByOwnerAndId(owner, id) == null) {
+                call.respondAnalysisError(
+                    HttpStatusCode.NotFound,
+                    "ANALYSIS_NOT_FOUND",
+                    "Анализ не найден."
+                )
+                return@get
+            }
+
+            val query = call.request.queryParameters
+            val rawLimit = query["limit"]
+            val limit = rawLimit?.toIntOrNull() ?: if (rawLimit == null) 100 else 0
+            val cursor = query["cursor"]
+
+            if (limit !in 1..500 || (cursor != null && cursor.toByteArray().size > 2_000)) {
+                call.respondAnalysisError(
+                    HttpStatusCode.BadRequest,
+                    "INVALID_TREE_PAGE",
+                    "Проверьте параметры страницы дерева."
+                )
+                return@get
+            }
+
+            val page = repository.findTree(owner, id, cursor, limit)
+            if (page == null) {
+                call.respondAnalysisError(
+                    HttpStatusCode.Conflict,
+                    "ANALYSIS_NOT_READY",
+                    "Дерево проекта пока недоступно."
+                )
+                return@get
+            }
+
+            call.respond(
+                AnalysisTreeResponse(
+                    commitSha = page.commitSha,
+                    entries = page.entries.map { entry ->
+                        AnalysisTreeEntry(entry.path, entry.kind, entry.mode, entry.sizeBytes)
+                    },
+                    nextCursor = page.nextCursor,
+                    truncated = page.truncated
                 )
             )
         }

@@ -23,6 +23,8 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import com.aicodescreening.application.analysis.RepositoryTreeEntry
+import com.aicodescreening.application.analysis.RepositoryTreePage
 
 private const val QUEUED = "QUEUED"
 private const val RUNNING = "RUNNING"
@@ -149,10 +151,63 @@ internal class PostgresAnalysisRepository(
                     ?.toAnalysis()
             }
         }
+
+    override suspend fun findTree(
+        ownerSessionId: UUID,
+        id: UUID,
+        cursor: String?,
+        limit: Int
+    ): RepositoryTreePage? = withContext(Dispatchers.IO) {
+        transaction(db = database) {
+            val analysis = AnalysesTable.selectAll()
+                .where {
+                    (AnalysesTable.id eq id) and
+                            (AnalysesTable.ownerSessionId eq ownerSessionId) and
+                            (AnalysesTable.treeReady eq true)
+                }
+                .singleOrNull() ?: return@transaction null
+
+            val rows = RepositoryTreeEntriesTable.selectAll()
+                .where {
+                    val sameAnalysis = RepositoryTreeEntriesTable.analysisId eq id
+                    if (cursor == null) {
+                        sameAnalysis
+                    } else {
+                        sameAnalysis and (RepositoryTreeEntriesTable.path greater cursor)
+                    }
+                }
+                .orderBy(RepositoryTreeEntriesTable.path)
+                .limit(limit + 1)
+                .toList()
+
+            val page = rows.take(limit)
+            RepositoryTreePage(
+                commitSha = checkNotNull(analysis[AnalysesTable.commitSha]),
+                entries = page.map { row ->
+                    RepositoryTreeEntry(
+                        path = row[RepositoryTreeEntriesTable.path],
+                        kind = row[RepositoryTreeEntriesTable.kind],
+                        mode = row[RepositoryTreeEntriesTable.mode],
+                        objectSha = row[RepositoryTreeEntriesTable.objectSha],
+                        sizeBytes = row[RepositoryTreeEntriesTable.sizeBytes]
+                    )
+                },
+                nextCursor = if (rows.size > limit) {
+                    page.last()[RepositoryTreeEntriesTable.path]
+                } else {
+                    null
+                },
+                truncated = analysis[AnalysesTable.treeTruncated]
+            )
+        }
+    }
 }
 
 private fun ResultRow.toAnalysis() = Analysis(
     id = this[AnalysesTable.id],
     status = this[AnalysesTable.status],
-    createdAt = this[AnalysesTable.createdAt].toInstant()
+    createdAt = this[AnalysesTable.createdAt].toInstant(),
+    stage = this[AnalysesTable.stage],
+    progressPercent = this[AnalysesTable.progressPercent],
+    failureCode = this[AnalysesTable.failureCode]
 )

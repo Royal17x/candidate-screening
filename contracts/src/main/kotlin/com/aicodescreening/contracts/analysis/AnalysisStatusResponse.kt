@@ -10,5 +10,6 @@ data class AnalysisStatusResponse(
     val stage: String?,
     val progressPercent: Int,
     val cancelRequested: Boolean,
-    val warnings: List<String>
+    val warnings: List<String>,
+    val failureCode: String? = null
 )

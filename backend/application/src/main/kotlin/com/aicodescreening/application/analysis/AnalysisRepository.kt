@@ -6,7 +6,10 @@ import java.util.UUID
 data class Analysis(
     val id: UUID,
     val status: String,
-    val createdAt: Instant
+    val createdAt: Instant,
+    val stage: String? = null,
+    val progressPercent: Int = 0,
+    val failureCode: String? = null
 )
 
 data class NewAnalysis(
@@ -27,7 +30,20 @@ sealed interface CreateAnalysisResult {
     ) : CreateAnalysisResult
 }
 
+data class RepositoryTreePage(
+    val commitSha: String,
+    val entries: List<RepositoryTreeEntry>,
+    val nextCursor: String?,
+    val truncated: Boolean
+)
+
 interface AnalysisRepository {
     suspend fun create(request: NewAnalysis): CreateAnalysisResult
     suspend fun findByOwnerAndId(ownerSessionId: UUID, id: UUID): Analysis?
+    suspend fun findTree(
+        ownerSessionId: UUID,
+        id: UUID,
+        cursor: String?,
+        limit: Int
+    ): RepositoryTreePage?
 }
