@@ -1,8 +1,8 @@
 package com.example.aicodescreening.repositoryanalysis
 
 /**
- * Быстрая проверка ссылки до запроса к серверу (сервер проверяет ещё раз).
- * Возвращает текст ошибки или null, если ссылка похожа на GitHub-репозиторий.
+ * Проверяет формат ссылки до запроса к GitHub.
+ * Доступность репозитория выясняется при загрузке.
  */
 object RepositoryUrlValidator {
     const val EXAMPLE = "github.com/owner/repository"
@@ -28,6 +28,5 @@ object RepositoryUrlValidator {
         pattern.matchEntire(url.trim())?.let { it.groupValues[1] to it.groupValues[2] }
 
     /** «shop-dashboard» из «github.com/alexdev/shop-dashboard». */
-    fun repositoryName(url: String): String? =
-        pattern.matchEntire(url.trim())?.groupValues?.getOrNull(2)
+    fun repositoryName(url: String): String? = parse(url)?.second
 }

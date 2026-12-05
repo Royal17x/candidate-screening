@@ -33,7 +33,7 @@ internal object FileInspector {
         Regex("\\b(?:class|object|interface|struct)\\s+([A-Za-z_][A-Za-z0-9_]*)")
     )
     fun inspect(path: String, content: String): FileMetrics {
-        val lines = content.replace("\r\n", "\n").replace('\t', ' ').split('\n')
+        val lines = sourceLines(content)
         var code = 0
         var comments = 0
         var depth = 0
@@ -120,45 +120,42 @@ internal object FileInspector {
         val lines = metrics.lines
         if (lines.isEmpty()) return 1 to emptyList()
         val matches = BooleanArray(lines.size) { topic.keywords.containsMatchIn(lines[it]) }
+        val windowSize = minOf(size, lines.size)
+        val firstMatch = bestWindowStart(matches, windowSize)
+        val start = moveToNearbyFunction(lines, firstMatch)
+        val end = minOf(lines.size, start + windowSize)
+
+        var highlightedLines = 0
+        val snippet = codeSnippet(lines, start until end) { index ->
+            val isComment = commentStart.containsMatchIn(lines[index])
+            val shouldHighlight = matches[index] && !isComment && highlightedLines < 3
+            if (shouldHighlight) highlightedLines++
+            shouldHighlight
+        }
+        return (start + 1) to snippet
+    }
+
+    private fun bestWindowStart(matches: BooleanArray, windowSize: Int): Int {
         var bestStart = 0
-        var bestScore = -1
-        val window = minOf(size, lines.size)
-        var current = (0 until window).count { matches[it] }
-        bestScore = current
-        for (start in 1..(lines.size - window)) {
-            if (matches[start - 1]) current--
-            if (matches[start + window - 1]) current++
-            if (current > bestScore) {
-                bestScore = current
+        var matchesInWindow = (0 until windowSize).count { index -> matches[index] }
+        var bestScore = matchesInWindow
+        for (start in 1..(matches.size - windowSize)) {
+            if (matches[start - 1]) matchesInWindow--
+            if (matches[start + windowSize - 1]) matchesInWindow++
+            if (matchesInWindow > bestScore) {
+                bestScore = matchesInWindow
                 bestStart = start
             }
         }
-        // Начинаем окно с объявления функции, если оно рядом выше.
-        for (back in 0..4) {
-            val idx = bestStart - back
-            if (idx < 0) break
-            if (functionPattern.containsMatchIn(lines[idx])) {
-                bestStart = idx
-                break
-            }
-        }
-        val end = minOf(lines.size, bestStart + window)
-        val baseIndent = (bestStart until end)
-            .map { lines[it] }
-            .filter { it.isNotBlank() }
-            .minOfOrNull { it.length - it.trimStart().length } ?: 0
+        return bestStart
+    }
 
-        var highlighted = 0
-        val result = (bestStart until end).map { i ->
-            val raw = lines[i]
-            val text = (if (raw.length >= baseIndent) raw.substring(baseIndent) else raw.trimStart())
-                .trimEnd()
-                .let { if (it.length > 120) it.take(117) + "..." else it }
-            val highlight = matches[i] && highlighted < 3 && !commentStart.containsMatchIn(raw)
-            if (highlight) highlighted++
-            CodeLine(number = i + 1, text = text, highlighted = highlight)
+    private fun moveToNearbyFunction(lines: List<String>, start: Int): Int {
+        val earliestLine = (start - 4).coerceAtLeast(0)
+        for (index in start downTo earliestLine) {
+            if (functionPattern.containsMatchIn(lines[index])) return index
         }
-        return (bestStart + 1) to result
+        return start
     }
 
     fun primarySymbol(code: List<CodeLine>, fallback: String): String {

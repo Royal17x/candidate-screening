@@ -8,8 +8,13 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.aicodescreening.model.Analysis
+import com.example.aicodescreening.model.AnalysisResult
 import com.example.aicodescreening.model.AnswerMark
+import com.example.aicodescreening.model.Hotspot
+import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.RepositoryInfo
+import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
 import java.io.OutputStream
 import java.time.Instant
@@ -29,7 +34,33 @@ class PdfReportWriter {
     fun write(analysis: Analysis, notes: Map<String, QuestionNote>, output: OutputStream) {
         val result = requireNotNull(analysis.result) { "Отчёт доступен только для завершённого анализа" }
         val document = PdfDocument()
+        try {
+            writePages(document, analysis, result, notes)
+            document.writeTo(output)
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun writePages(
+        document: PdfDocument,
+        analysis: Analysis,
+        result: AnalysisResult,
+        notes: Map<String, QuestionNote>
+    ) {
         val writer = PageFlow(document)
+        try {
+            writeHeader(writer, analysis, result.rubricVersion)
+            writeSummary(writer, result)
+            writeSkills(writer, result.skills, analysis.repository)
+            writeQuestions(writer, result.questions, notes)
+            writeHotspots(writer, result.hotspots)
+        } finally {
+            writer.finish()
+        }
+    }
+
+    private fun writeHeader(writer: PageFlow, analysis: Analysis, rubricVersion: String) {
         val repo = analysis.repository
 
         writer.text("AI Code Screening — отчёт по репозиторию", titlePaint, after = 6f)
@@ -42,40 +73,48 @@ class PdfReportWriter {
             ).joinToString(" · "),
             smallPaint
         )
-        writer.text("Роль: ${analysis.role} · уровень ${analysis.level.title} · рубрика ${result.rubricVersion}", smallPaint)
+        writer.text("Роль: ${analysis.role} · уровень ${analysis.level.title} · рубрика $rubricVersion", smallPaint)
         writer.text(repo.url, linkPaint, after = 10f)
         writer.text(
             "Отчёт — подсказка для интервьюера, а не решение о кандидате. Все строки кода взяты из указанного коммита.",
             mutedPaint,
             after = 14f
         )
+    }
 
+    private fun writeSummary(writer: PageFlow, result: AnalysisResult) {
         writer.text("Резюме", headingPaint, after = 4f)
         writer.text(result.summary, bodyPaint)
         writer.text(result.levelFit, bodyPaint)
         if (result.technologies.isNotEmpty()) writer.text("Стек: ${result.technologies.joinToString(", ")}", bodyPaint)
         writer.space(12f)
+    }
 
+    private fun writeSkills(writer: PageFlow, skills: List<SkillAssessment>, repository: RepositoryInfo) {
         writer.text("Матрица навыков", headingPaint, after = 4f)
-        result.skills.forEach { skill ->
-            writer.text("${skill.title} — ${skill.status.title}", if (skill.status == SkillStatus.CONFIRMED) strongPaint else bodyPaint)
+        for (skill in skills) {
+            val skillPaint = if (skill.status == SkillStatus.CONFIRMED) strongPaint else bodyPaint
+            writer.text("${skill.title} — ${skill.status.title}", skillPaint)
             writer.text(skill.reason, mutedPaint, indent = 12f)
-            skill.evidence.forEach { evidence ->
+            for (evidence in skill.evidence) {
                 writer.text(
                     "• ${evidence.criterion}: ${evidence.path}, строки ${evidence.startLine}–${evidence.endLine}",
                     smallPaint,
                     indent = 12f
                 )
-                writer.text(repo.fileUrl(evidence.path, evidence.startLine, evidence.endLine), linkPaint, indent = 20f)
+                val link = repository.fileUrl(evidence.path, evidence.startLine, evidence.endLine)
+                writer.text(link, linkPaint, indent = 20f)
             }
             writer.space(6f)
         }
         writer.space(8f)
+    }
 
+    private fun writeQuestions(writer: PageFlow, questions: List<Question>, notes: Map<String, QuestionNote>) {
         writer.text("Вопросы для интервью", headingPaint, after = 4f)
-        result.questions.forEach { question ->
+        for (question in questions) {
             val note = notes[question.id]
-            if (note?.excluded == true) return@forEach
+            if (note?.excluded == true) continue
             writer.text("${question.number}. ${question.text}", bodyPaint)
             val meta = listOfNotNull(
                 question.category,
@@ -87,19 +126,16 @@ class PdfReportWriter {
             writer.space(4f)
         }
         writer.space(8f)
+    }
 
-        if (result.hotspots.isNotEmpty()) {
-            writer.text("Ключевые участки", headingPaint, after = 4f)
-            result.hotspots.forEach { hotspot ->
-                writer.text("${hotspot.title} (${hotspot.complexity.title.lowercase()} сложность)", bodyPaint)
-                writer.text("${hotspot.path}, строки ${hotspot.startLine}–${hotspot.endLine}", smallPaint, indent = 12f)
-                writer.space(4f)
-            }
+    private fun writeHotspots(writer: PageFlow, hotspots: List<Hotspot>) {
+        if (hotspots.isEmpty()) return
+        writer.text("Ключевые участки", headingPaint, after = 4f)
+        for (hotspot in hotspots) {
+            writer.text("${hotspot.title} (${hotspot.complexity.title.lowercase()} сложность)", bodyPaint)
+            writer.text("${hotspot.path}, строки ${hotspot.startLine}–${hotspot.endLine}", smallPaint, indent = 12f)
+            writer.space(4f)
         }
-
-        writer.finish()
-        document.writeTo(output)
-        document.close()
     }
 
     private fun formatDate(iso: String): String? = runCatching {

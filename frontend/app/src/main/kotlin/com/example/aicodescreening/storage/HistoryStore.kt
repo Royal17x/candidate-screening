@@ -6,6 +6,10 @@ import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.QuestionNote
 import com.example.aicodescreening.model.SkillStatus
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -42,22 +46,8 @@ class HistoryStore(private val directory: File, private val maxRecords: Int = 50
     }
 
     fun list(): List<HistoryItem> = files()
-        .mapNotNull { read(it) }
-        .map { record ->
-            val analysis = record.analysis
-            val skills = analysis.result?.skills.orEmpty()
-            HistoryItem(
-                id = analysis.id,
-                repository = "${analysis.repository.owner}/${analysis.repository.name}",
-                shortSha = analysis.repository.shortSha,
-                role = analysis.role,
-                level = analysis.level,
-                createdAt = analysis.createdAt,
-                confirmedSkills = skills.count { it.status == SkillStatus.CONFIRMED },
-                totalSkills = skills.size,
-                notesCount = record.notes.values.count { it.text.isNotBlank() || it.mark != AnswerMark.NONE }
-            )
-        }
+        .mapNotNull(::read)
+        .map(::toHistoryItem)
         .sortedByDescending { it.createdAt }
 
     fun load(id: String): HistoryRecord? = read(fileFor(id))
@@ -65,14 +55,46 @@ class HistoryStore(private val directory: File, private val maxRecords: Int = 50
     fun save(record: HistoryRecord) {
         directory.mkdirs()
         val target = fileFor(record.analysis.id)
-        // Запись через временный файл: при сбое старый отчёт не повреждается.
-        val temp = File(directory, target.name + ".tmp")
-        temp.writeText(json.encodeToString(HistoryRecord.serializer(), record))
-        if (!temp.renameTo(target)) {
-            target.delete()
-            temp.renameTo(target)
-        }
+        writeReport(record, target)
         files().sortedByDescending { it.lastModified() }.drop(maxRecords).forEach { it.delete() }
+    }
+
+    private fun toHistoryItem(record: HistoryRecord): HistoryItem {
+        val analysis = record.analysis
+        val repository = analysis.repository
+        val skills = analysis.result?.skills.orEmpty()
+        val notesCount = record.notes.values.count { note ->
+            note.text.isNotBlank() || note.mark != AnswerMark.NONE
+        }
+
+        return HistoryItem(
+            id = analysis.id,
+            repository = "${repository.owner}/${repository.name}",
+            shortSha = repository.shortSha,
+            role = analysis.role,
+            level = analysis.level,
+            createdAt = analysis.createdAt,
+            confirmedSkills = skills.count { it.status == SkillStatus.CONFIRMED },
+            totalSkills = skills.size,
+            notesCount = notesCount
+        )
+    }
+
+    private fun writeReport(record: HistoryRecord, target: File) {
+        // Старый отчёт остаётся доступен, пока новый JSON целиком не записан.
+        val temporaryFile = File.createTempFile("report-", ".tmp", directory)
+        try {
+            temporaryFile.writeText(json.encodeToString(HistoryRecord.serializer(), record))
+            val source = temporaryFile.toPath()
+            val destination = target.toPath()
+            try {
+                Files.move(source, destination, ATOMIC_MOVE, REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(source, destination, REPLACE_EXISTING)
+            }
+        } finally {
+            temporaryFile.delete()
+        }
     }
 
     fun delete(id: String): Boolean = fileFor(id).delete()
@@ -84,8 +106,19 @@ class HistoryStore(private val directory: File, private val maxRecords: Int = 50
     private fun files(): List<File> =
         directory.listFiles { file -> file.isFile && file.name.endsWith(".json") }?.toList().orEmpty()
 
-    private fun read(file: File): HistoryRecord? =
-        if (!file.exists()) null else runCatching { json.decodeFromString(HistoryRecord.serializer(), file.readText()) }.getOrNull()
+    private fun read(file: File): HistoryRecord? {
+        if (!file.exists()) return null
+        return runCatching {
+            json.decodeFromString(HistoryRecord.serializer(), file.readText())
+        }.getOrNull()
+    }
 
-    private fun fileFor(id: String): File = File(directory, id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".json")
+    private fun fileFor(id: String): File {
+        val safeName = id.replace(unsafeFileNameCharacters, "_")
+        return File(directory, "$safeName.json")
+    }
+
+    private companion object {
+        val unsafeFileNameCharacters = Regex("[^A-Za-z0-9._-]")
+    }
 }

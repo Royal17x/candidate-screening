@@ -78,7 +78,7 @@ internal class RepositoryHeuristics(
         }
     }
 
-    /** Выбирает файлы, которые стоит скачать и разобрать. */
+    /** Выбирает из снимка файлы, для которых нужно посчитать сложность и найти ключевые участки. */
     fun selectCandidates(entries: List<Entry>, limit: Int): List<Entry> {
         return entries
             .filter { !it.isDirectory && isCodeFile(it.path) && it.size in 200..200_000 }
@@ -201,22 +201,24 @@ internal class RepositoryHeuristics(
         for (round in 0 until 3) {
             for (hotspot in hotspots) {
                 if (questions.size >= maxQuestions) break
-                val topic = Topics.all.firstOrNull { it.title == hotspot.topics.firstOrNull() }
+                val mainTopicTitle = hotspot.topics.firstOrNull()
+                val topic = Topics.all.firstOrNull { it.title == mainTopicTitle }
                     ?: Topics.all.firstOrNull { it.description == hotspot.description }
                     ?: continue
                 val templates = levels.flatMap { topic.questions[it].orEmpty() }
                 val template = templates.getOrNull(round) ?: continue
-                val fileName = hotspot.path.substringAfterLast('/')
+                val fileName = hotspot.fileName
                 val symbol = FileInspector.primarySymbol(hotspot.code, fileName)
                 val text = template
                     .replace("{file}", fileName)
                     .replace("{symbol}", symbol)
                 if (!usedTexts.add(text)) continue
+                val questionNumber = questions.size + 1
                 questions += Question(
-                    id = "q${questions.size + 1}",
-                    number = questions.size + 1,
+                    id = "q$questionNumber",
+                    number = questionNumber,
                     text = text,
-                    category = categoryFor(topic),
+                    category = topic.category,
                     file = fileName,
                     hotspotId = hotspot.id
                 )
@@ -224,8 +226,6 @@ internal class RepositoryHeuristics(
         }
         return questions
     }
-
-    private fun categoryFor(topic: Topic): String = topic.category
 
     data class Overview(
         val summary: String,

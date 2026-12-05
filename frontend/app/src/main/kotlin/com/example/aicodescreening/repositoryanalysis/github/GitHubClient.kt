@@ -1,7 +1,6 @@
 package com.example.aicodescreening.repositoryanalysis.github
 
 import com.example.aicodescreening.model.Entry
-import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -11,8 +10,6 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -70,6 +67,7 @@ interface GitHubSource {
     /** SHA последнего коммита ветки — фиксирует снимок, на котором построен отчёт. */
     suspend fun latestCommit(owner: String, name: String, branch: String): String
 
+    /** onProgress вызывается последовательно во время загрузки, до возврата снимка. */
     suspend fun snapshot(
         owner: String,
         name: String,
@@ -94,7 +92,7 @@ class GitHubRestClient(
 ) : GitHubSource {
 
     override suspend fun repository(owner: String, name: String): RepositoryInfo {
-        val json = JSONObject(request("/repos/$owner/$name") { it.readBytes().toString(Charsets.UTF_8) })
+        val json = requestJson("/repos/$owner/$name")
         return RepositoryInfo(
             owner = owner,
             name = json.optString("name", name),
@@ -107,8 +105,8 @@ class GitHubRestClient(
     }
 
     override suspend fun latestCommit(owner: String, name: String, branch: String): String {
-        val text = try {
-            request("/repos/$owner/$name/commits/${encode(branch)}") { it.readBytes().toString(Charsets.UTF_8) }
+        val commit = try {
+            requestJson("/repos/$owner/$name/commits/${encode(branch)}")
         } catch (e: GitHubException) {
             // Для репозитория без коммитов GitHub отвечает 404/409.
             if (e.failure == GitHubFailure.NOT_ACCESSIBLE) {
@@ -116,7 +114,7 @@ class GitHubRestClient(
             }
             throw e
         }
-        return JSONObject(text).getString("sha")
+        return commit.getString("sha")
     }
 
     override suspend fun snapshot(
@@ -126,74 +124,15 @@ class GitHubRestClient(
         limits: SnapshotLimits,
         onProgress: (Long) -> Unit
     ): RepositorySnapshot = request("/repos/$owner/$name/zipball/$sha", readTimeoutMs = 120_000) { stream ->
-        ZipInputStream(CountingStream(stream, limits.maxDownloadBytes, onProgress)).use { readZip(it, limits) }
-    }
-
-    private suspend fun readZip(zip: ZipInputStream, limits: SnapshotLimits): RepositorySnapshot {
-        val entries = ArrayList<Entry>()
-        val texts = LinkedHashMap<String, String>()
-        var kotlinFiles = 0
-        var textBytes = 0L
-        var truncated = false
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val item = zip.nextEntry ?: break
-            // GitHub кладёт всё в корневую папку «owner-repo-sha/»; её отбрасываем.
-            val path = item.name.substringAfter('/', "").trimEnd('/')
-            if (path.isEmpty() || path.split('/').any { it == ".." }) continue
-            if (item.isDirectory) {
-                entries += Entry(path, isDirectory = true, size = 0)
-                continue
-            }
-            val kind = fileKind(path)
-            val isKotlin = kind == FileKind.KOTLIN
-            val bytes = when {
-                kind == FileKind.SKIP -> null
-                isKotlin && kotlinFiles >= limits.maxKotlinFiles -> null
-                else -> readLimited(zip, limits.maxFileBytes)
-            }
-            entries += Entry(path, isDirectory = false, size = bytes?.size?.toLong() ?: item.size.coerceAtLeast(0))
-            val accepted = bytes != null &&
-                textBytes + bytes.size <= limits.maxTextBytes &&
-                bytes.asSequence().take(4000).none { it == 0.toByte() }
-            if (!accepted) {
-                if (isKotlin) truncated = true
-                continue
-            }
-            texts[path] = requireNotNull(bytes).toString(Charsets.UTF_8)
-            textBytes += bytes.size
-            if (isKotlin) kotlinFiles++
-        }
-        return RepositorySnapshot(entries, texts, truncated)
-    }
-
-    private enum class FileKind { KOTLIN, TEXT, SKIP }
-
-    /** Секреты (local.properties, ключи подписи) никогда не читаются. */
-    private fun fileKind(path: String): FileKind {
-        val fileName = path.substringAfterLast('/').lowercase()
-        return when {
-            fileName == "local.properties" || fileName.endsWith(".jks") || fileName.endsWith(".keystore") ||
-                fileName.startsWith(".env") -> FileKind.SKIP
-            fileName.endsWith(".kt") -> FileKind.KOTLIN
-            fileName.endsWith(".kts") || fileName.endsWith(".toml") -> FileKind.TEXT
-            fileName.startsWith("readme") && !path.contains('/') -> FileKind.TEXT
-            else -> FileKind.SKIP
+        val monitoredStream = CountingStream(stream, limits.maxDownloadBytes, onProgress)
+        ZipInputStream(monitoredStream).use { archive ->
+            RepositoryArchive.read(archive, limits)
         }
     }
 
-    /** Читает файл из архива; null — если файл больше лимита. */
-    private fun readLimited(zip: ZipInputStream, maxBytes: Int): ByteArray? {
-        val buffer = ByteArrayOutputStream()
-        val chunk = ByteArray(16 * 1024)
-        var tooLarge = false
-        while (true) {
-            val read = zip.read(chunk)
-            if (read < 0) break
-            if (tooLarge) continue
-            if (buffer.size() + read > maxBytes) tooLarge = true else buffer.write(chunk, 0, read)
-        }
-        return if (tooLarge) null else buffer.toByteArray()
+    private suspend fun requestJson(path: String): JSONObject {
+        val text = request(path) { input -> input.readBytes().toString(Charsets.UTF_8) }
+        return JSONObject(text)
     }
 
     private suspend fun <T> request(

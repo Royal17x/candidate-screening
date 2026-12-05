@@ -35,6 +35,19 @@ class HistoryStoreTest {
     }
 
     @Test
+    fun updatesNotesInExistingReport() {
+        val analysis = SampleData.completed
+        val updatedNotes = mapOf("q2" to QuestionNote(text = "Уточнить выбор архитектуры"))
+
+        store.save(HistoryRecord(analysis))
+        store.save(HistoryRecord(analysis, updatedNotes))
+
+        assertEquals(1, store.list().size)
+        assertEquals(updatedNotes, store.load(analysis.id)?.notes)
+        assertEquals(1, directory.listFiles()?.size)
+    }
+
+    @Test
     fun keepsOnlyLatestRecords() {
         listOf("a", "b", "c").forEachIndexed { index, id ->
             store.save(HistoryRecord(SampleData.completed.copy(id = id, createdAt = "2026-11-1${index}T10:00:00Z")))

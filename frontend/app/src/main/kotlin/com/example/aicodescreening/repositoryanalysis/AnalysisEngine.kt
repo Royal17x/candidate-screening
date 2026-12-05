@@ -8,10 +8,8 @@ import com.example.aicodescreening.model.Complexity
 import com.example.aicodescreening.model.Entry
 import com.example.aicodescreening.model.Metrics
 import com.example.aicodescreening.model.Question
-import com.example.aicodescreening.model.RepositoryInfo as RepositorySummary
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
-import com.example.aicodescreening.model.Stage
 import com.example.aicodescreening.model.StageState
 import com.example.aicodescreening.repositoryanalysis.github.GitHubException
 import com.example.aicodescreening.repositoryanalysis.github.GitHubFailure
@@ -23,10 +21,9 @@ import com.example.aicodescreening.repositoryanalysis.skills.Rubrics
 import com.example.aicodescreening.repositoryanalysis.skills.SkillEvaluator
 import java.time.Instant
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** Ошибка анализа с кодом для понятного сообщения на экране «Новый анализ». */
 class AnalysisFailure(val code: Code, message: String) : Exception(message) {
@@ -34,9 +31,7 @@ class AnalysisFailure(val code: Code, message: String) : Exception(message) {
 }
 
 /**
- * Анализ репозитория прямо на устройстве (этап 1, без своего сервера):
- * последний коммит → снимок кода на этом коммите → стек → матрица навыков по рубрике роли →
- * ключевые участки → вопросы. Промежуточное состояние отдаётся в [onUpdate] для экрана загрузки.
+ * Анализирует один снимок репозитория на устройстве и публикует этапы для экрана загрузки.
  */
 class AnalysisEngine(
     private val github: GitHubSource,
@@ -52,65 +47,26 @@ class AnalysisEngine(
         onUpdate: (Analysis) -> Unit
     ): Analysis {
         val startedAt = now()
-        val heuristics = RepositoryHeuristics(settings.role, settings.level, settings.factors)
-        var state = Analysis(
+        val initialState = runningAnalysis(
+            owner = owner,
+            name = name,
+            settings = settings,
             id = "$owner/$name@${startedAt.toEpochMilli()}",
-            status = AnalysisStatus.RUNNING,
-            progress = 2,
-            filesTotal = 0,
-            filesProcessed = 0,
-            elapsedSeconds = 0,
-            repository = RepositorySummary(owner, name, "https://github.com/$owner/$name", null, null),
-            role = settings.role,
-            level = settings.level,
-            stages = initialStages(),
-            liveInsight = null,
-            error = null,
-            result = null,
-            createdAt = startedAt.toString()
+            createdAt = startedAt.toString(),
+            progress = 2
         )
-        val lock = Mutex()
-        suspend fun update(transform: (Analysis) -> Analysis) = lock.withLock {
-            state = transform(state).copy(elapsedSeconds = now().epochSecond - startedAt.epochSecond)
-            onUpdate(state)
-        }
-        update { it.withStage("clone", StageState.ACTIVE) }
-
-        // 1. Фиксируем коммит и скачиваем снимок кода именно на нём (воспроизводимость отчёта).
-        val info = github.call { repository(owner, name) }
-        if (info.isPrivate) {
-            throw AnalysisFailure(AnalysisFailure.Code.NOT_ACCESSIBLE, "Поддерживаются только публичные репозитории")
-        }
-        if (info.sizeKb == 0L) throw AnalysisFailure(AnalysisFailure.Code.EMPTY, "В репозитории нет кода для анализа")
-        val branch = info.defaultBranch
-        val sha = github.call { latestCommit(owner, name, branch) }
-        update {
-            it.copy(
-                progress = 6,
-                repository = it.repository.copy(
-                    name = info.name,
-                    branch = branch,
-                    pushedAt = info.pushedAt?.toString(),
-                    commitSha = sha
-                )
-            ).withStage("clone", StageState.ACTIVE, "Скачиваем коммит ${sha.take(7)} ветки $branch")
-        }
-        val snapshot = github.call {
-            snapshot(owner, name, sha, limits) { bytes ->
-                // Колбэк вызывается из потока загрузки; прогресс обновляется без блокировки состояния.
-                val mb = bytes / (1024.0 * 1024.0)
-                state = state.copy(progress = (6 + mb * 2).roundToInt().coerceIn(6, 20))
-                onUpdate(state)
-            }
-        }
+        val progress = Progress(
+            initial = initialState,
+            startedAt = startedAt,
+            now = now,
+            onUpdate = onUpdate
+        )
+        val heuristics = RepositoryHeuristics(settings.role, settings.level, settings.factors)
+        progress.publish()
+        val snapshot = downloadSnapshot(owner, name, progress)
         val entries = snapshot.entries
-        update {
-            it.copy(progress = 22)
-                .withStage("clone", StageState.DONE, "Снимок коммита ${sha.take(7)} получен")
-                .withStage("structure", StageState.ACTIVE)
-        }
 
-        // 2. Структура и стек. MVP анализирует только Kotlin.
+        // Рубрика проверяет все доступные Kotlin-файлы, включая тесты.
         val kotlinSources = snapshot.texts.filterKeys { RepositoryHeuristics.isCodeFile(it) }
         if (kotlinSources.isEmpty()) {
             throw AnalysisFailure(
@@ -118,98 +74,63 @@ class AnalysisEngine(
                 "В репозитории нет Kotlin-кода. MVP анализирует только Kotlin-проекты"
             )
         }
-        val manifests = snapshot.texts.filterKeys {
-            it.substringAfterLast('/').lowercase() in TechDetector.manifestNames && !RepositoryHeuristics.isIgnored(it)
-        }
-        val readme = if (settings.analyzeReadme) {
-            snapshot.texts.entries.firstOrNull { (path, _) -> !path.contains('/') && path.lowercase().startsWith("readme") }
-                ?.value?.take(20_000)
-        } else {
-            null
-        }
-        val technologies = if (settings.factors.technologies) TechDetector.detect(entries, manifests) else emptyList()
-        update {
+        val readme = if (settings.analyzeReadme) snapshot.readmeExcerpt() else null
+        val technologies = if (settings.factors.technologies) snapshot.detectTechnologies() else emptyList()
+        val relatedStack = technologies.drop(1).take(2)
+        val skillsDescription = relatedStack.takeIf { it.isNotEmpty() }
+            ?.let { "Проверяем ${it.joinToString(", ")} с учётом роли" }
+        progress.update {
             it.copy(progress = 30, filesTotal = kotlinSources.size)
-                .withStage("structure", StageState.DONE, structureNote(kotlinSources.size, snapshot.truncated))
-                .withStage(
-                    "code",
-                    StageState.ACTIVE,
-                    technologies.drop(1).takeIf { t -> t.isNotEmpty() }
-                        ?.let { t -> "Проверяем ${t.take(2).joinToString(", ")} с учётом роли" }
-                )
+                .withStage(AnalysisStep.STRUCTURE, StageState.DONE, structureNote(kotlinSources.size, snapshot.truncated))
+                .withStage(AnalysisStep.SKILLS, StageState.ACTIVE, skillsDescription)
         }
 
-        // 3. Матрица навыков по рубрике роли — по всем Kotlin-файлам снимка.
         val rubric = Rubrics.forRole(heuristics.profile)
         val skills = SkillEvaluator.evaluate(rubric, kotlinSources)
-
-        // Метрики файлов — для поиска ключевых участков.
-        val candidates = heuristics.selectCandidates(entries, maxHotspotCandidates)
-            .filter { it.path in kotlinSources }
-        val inspected = ArrayList<FileMetrics>()
-        candidates.forEachIndexed { index, entry ->
-            currentCoroutineContext().ensureActive()
-            inspected += FileInspector.inspect(entry.path, requireNotNull(kotlinSources[entry.path]))
-            val share = (index + 1).toDouble() / candidates.size
-            if ((index + 1) % 5 == 0 || index == candidates.lastIndex) {
-                val insight = if (index + 1 >= maxOf(3, candidates.size / 3)) liveInsight(skills) else null
-                update { current ->
-                    current.copy(
-                        progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
-                        filesProcessed = (kotlinSources.size * share).roundToInt().coerceAtMost(kotlinSources.size),
-                        liveInsight = insight ?: current.liveInsight
-                    )
-                }
-            }
-        }
-
-        // 4. Ключевые участки.
-        update {
+        val candidates = heuristics.selectCandidates(entries, maxHotspotCandidates).filter { it.path in kotlinSources }
+        val inspected = inspectCandidates(candidates, kotlinSources, liveInsight(skills), progress)
+        val confirmedCount = skills.count { it.status == SkillStatus.CONFIRMED }
+        progress.update {
             it.copy(progress = 84, filesProcessed = kotlinSources.size)
-                .withStage("code", StageState.DONE, "Навыков подтверждено: ${skills.count { s -> s.status == SkillStatus.CONFIRMED }} из ${skills.size}")
-                .withStage("hotspots", StageState.ACTIVE)
-        }
-        val scored = inspected.mapNotNull { heuristics.score(it) }
-        var hotspots = heuristics.buildHotspots(scored, if (settings.factors.roleHotspots) 12 else 6)
-        update {
-            it.copy(progress = 90)
-                .withStage("hotspots", StageState.DONE, "Найдено участков: ${hotspots.size}")
-                .withStage("questions", StageState.ACTIVE)
+                .withStage(AnalysisStep.SKILLS, StageState.DONE, "Навыков подтверждено: $confirmedCount из ${skills.size}")
+                .withStage(AnalysisStep.HOTSPOTS, StageState.ACTIVE)
         }
 
-        // 5. Вопросы: сначала по матрице навыков, затем по ключевым участкам.
-        var questions = renumber(skillQuestions(skills, rubric) + heuristics.buildQuestions(hotspots))
-        val overview = heuristics.overview(entries, technologies, hotspots, readme)
-        var summary = overview.summary
-        var levelFit = overview.levelFit
-        var strengths = overview.strengths
-        var weaknesses = overview.weaknesses
-        var usedModel = false
-        if (insights.isEnabled && hotspots.isNotEmpty()) {
-            val enrichment = runCatching {
-                insights.enrich(
-                    InsightRequest("$owner/$name", settings.role, settings.level, technologies, readme, hotspots, summary)
-                )
-            }.getOrNull()
-            if (enrichment != null) {
-                usedModel = true
-                enrichment.summary?.let { summary = it }
-                enrichment.levelFit?.let { levelFit = it }
-                if (enrichment.strengths.isNotEmpty()) strengths = enrichment.strengths
-                if (enrichment.weaknesses.isNotEmpty()) weaknesses = enrichment.weaknesses
-                // Вопросы по навыкам остаются: они привязаны к рубрике и строкам кода.
-                if (enrichment.questions.isNotEmpty()) questions = renumber(skillQuestions(skills, rubric) + enrichment.questions)
-                hotspots = hotspots.map { h -> enrichment.whyImportant[h.id]?.let { h.copy(whyImportant = it) } ?: h }
-            }
+        val scored = inspected.mapNotNull { heuristics.score(it) }
+        val localHotspots = heuristics.buildHotspots(scored, if (settings.factors.roleHotspots) 12 else 6)
+        progress.update {
+            it.copy(progress = 90)
+                .withStage(AnalysisStep.HOTSPOTS, StageState.DONE, "Найдено участков: ${localHotspots.size}")
+                .withStage(AnalysisStep.QUESTIONS, StageState.ACTIVE)
         }
+
+        val overview = heuristics.overview(entries, technologies, localHotspots, readme)
+        val enrichmentRequest = InsightRequest(
+            repository = "$owner/$name",
+            role = settings.role,
+            level = settings.level,
+            technologies = technologies,
+            readme = readme,
+            hotspots = localHotspots,
+            draftSummary = overview.summary
+        )
+        val enrichment = tryEnrichment(enrichmentRequest)
+        val hotspots = localHotspots.map { hotspot ->
+            val explanation = enrichment?.whyImportant?.get(hotspot.id)
+            if (explanation == null) hotspot else hotspot.copy(whyImportant = explanation)
+        }
+        // Вопросы по навыкам всегда остаются, поскольку привязаны к рубрике и коду.
+        val hotspotQuestions = enrichment?.questions?.takeIf { it.isNotEmpty() }
+            ?: heuristics.buildQuestions(localHotspots)
+        val questions = renumber(skillQuestions(skills, rubric) + hotspotQuestions)
 
         val result = AnalysisResult(
             rubricVersion = rubric.version,
             skills = skills,
-            summary = summary,
-            levelFit = levelFit,
-            strengths = strengths,
-            weaknesses = weaknesses,
+            summary = enrichment?.summary ?: overview.summary,
+            levelFit = enrichment?.levelFit ?: overview.levelFit,
+            strengths = enrichment?.strengths?.takeIf { it.isNotEmpty() } ?: overview.strengths,
+            weaknesses = enrichment?.weaknesses?.takeIf { it.isNotEmpty() } ?: overview.weaknesses,
             signals = overview.signals,
             technologies = technologies,
             metrics = Metrics(
@@ -224,13 +145,89 @@ class AnalysisEngine(
             questions = questions,
             estimatedInterviewMinutes = estimateMinutes(questions.size),
             entries = limitEntries(entries, hotspots.map { it.path }.toSet()),
-            usedLanguageModel = usedModel
+            usedLanguageModel = enrichment != null
         )
-        update {
+        progress.update {
             it.copy(status = AnalysisStatus.COMPLETED, progress = 100, result = result)
-                .withStage("questions", StageState.DONE, "Подготовлено вопросов: ${questions.size}")
+                .withStage(AnalysisStep.QUESTIONS, StageState.DONE, "Подготовлено вопросов: ${questions.size}")
         }
-        return state
+        return progress.current
+    }
+
+    private suspend fun downloadSnapshot(owner: String, name: String, progress: Progress): RepositorySnapshot {
+        val repository = github.call { repository(owner, name) }
+        if (repository.isPrivate) {
+            throw AnalysisFailure(AnalysisFailure.Code.NOT_ACCESSIBLE, "Поддерживаются только публичные репозитории")
+        }
+        if (repository.sizeKb == 0L) {
+            throw AnalysisFailure(AnalysisFailure.Code.EMPTY, "В репозитории нет кода для анализа")
+        }
+        val branch = repository.defaultBranch
+        val commitSha = github.call { latestCommit(owner, name, branch) }
+        val shortSha = commitSha.take(7)
+        progress.update {
+            it.copy(
+                progress = 6,
+                repository = it.repository.copy(
+                    name = repository.name,
+                    branch = branch,
+                    pushedAt = repository.pushedAt?.toString(),
+                    commitSha = commitSha
+                )
+            ).withStage(AnalysisStep.SNAPSHOT, StageState.ACTIVE, "Скачиваем коммит $shortSha ветки $branch")
+        }
+        val snapshot = github.call { snapshot(owner, name, commitSha, limits, progress::onBytesDownloaded) }
+        progress.update {
+            it.copy(progress = 22)
+                .withStage(AnalysisStep.SNAPSHOT, StageState.DONE, "Снимок коммита $shortSha получен")
+                .withStage(AnalysisStep.STRUCTURE, StageState.ACTIVE)
+        }
+        return snapshot
+    }
+
+    private fun RepositorySnapshot.detectTechnologies(): List<String> {
+        val manifests = texts.filterKeys { path ->
+            path.substringAfterLast('/').lowercase() in TechDetector.manifestNames && !RepositoryHeuristics.isIgnored(path)
+        }
+        return TechDetector.detect(entries, manifests)
+    }
+
+    private fun RepositorySnapshot.readmeExcerpt(): String? =
+        texts.entries.firstOrNull { (path, _) -> '/' !in path && path.startsWith("readme", ignoreCase = true) }
+            ?.value?.take(20_000)
+
+    private suspend fun inspectCandidates(
+        candidates: List<Entry>,
+        kotlinSources: Map<String, String>,
+        insight: String?,
+        progress: Progress
+    ): List<FileMetrics> = candidates.mapIndexed { index, entry ->
+        currentCoroutineContext().ensureActive()
+        val metrics = FileInspector.inspect(entry.path, kotlinSources.getValue(entry.path))
+        val inspected = index + 1
+        if (inspected % 5 == 0 || inspected == candidates.size) {
+            val share = inspected.toDouble() / candidates.size
+            progress.update { current ->
+                current.copy(
+                    progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
+                    filesProcessed = (kotlinSources.size * share).roundToInt().coerceAtMost(kotlinSources.size),
+                    liveInsight = if (inspected >= maxOf(3, candidates.size / 3)) insight else current.liveInsight
+                )
+            }
+        }
+        metrics
+    }
+
+    private suspend fun tryEnrichment(request: InsightRequest): InsightResult? {
+        if (!insights.isEnabled || request.hotspots.isEmpty()) return null
+        return try {
+            insights.enrich(request)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Если сервис недоступен или вернул неверный ответ, остаётся локальный результат.
+            null
+        }
     }
 
     /**
@@ -312,14 +309,29 @@ class AnalysisEngine(
         return (must + rest.sortedBy { it.path.count { c -> c == '/' } }.take(3000 - must.size)).sortedBy { it.path }
     }
 
-    private fun initialStages() = listOf(
-        Stage("clone", "Снимок коммита", "Зафиксируем коммит и скачаем код", StageState.PENDING),
-        Stage("structure", "Анализ структуры", "Определим модули, зависимости и стек", StageState.PENDING),
-        Stage("code", "Матрица навыков", "Сверим код с рубрикой роли", StageState.PENDING),
-        Stage("hotspots", "Поиск ключевых участков", "Сопоставим сложность и влияние", StageState.PENDING),
-        Stage("questions", "Формирование вопросов", "Создадим сценарий технического интервью", StageState.PENDING)
-    )
+    private class Progress(
+        initial: Analysis,
+        private val startedAt: Instant,
+        private val now: () -> Instant,
+        private val onUpdate: (Analysis) -> Unit
+    ) {
+        var current = initial
+            private set
 
-    private fun Analysis.withStage(key: String, state: StageState, description: String? = null): Analysis =
-        copy(stages = stages.map { if (it.key == key) it.copy(state = state, description = description ?: it.description) else it })
+        fun update(transform: (Analysis) -> Analysis) {
+            current = transform(current)
+            publish()
+        }
+
+        fun publish() {
+            current = current.copy(elapsedSeconds = now().epochSecond - startedAt.epochSecond)
+            onUpdate(current)
+        }
+
+        fun onBytesDownloaded(bytes: Long) {
+            val megabytes = bytes / (1024.0 * 1024.0)
+            current = current.copy(progress = (6 + megabytes * 2).roundToInt().coerceIn(6, 20))
+            onUpdate(current)
+        }
+    }
 }

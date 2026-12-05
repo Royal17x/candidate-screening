@@ -32,8 +32,7 @@ data class InsightResult(
 )
 
 /**
- * Уточнение вывода языковой моделью. Провайдер не зафиксирован: чтобы сменить его,
- * достаточно новой реализации интерфейса (принципы O и D из SOLID).
+ * Необязательное уточнение отчёта. Движок анализа получает результат через этот интерфейс.
  */
 interface CodeAnalysisClient {
     val isEnabled: Boolean
@@ -62,13 +61,24 @@ class AnthropicAnalysisClient(
 
     override suspend fun enrich(request: InsightRequest): InsightResult? {
         if (!isEnabled) return null
-        val body = JSONObject()
+        val response = sendRequest(requestBody(request)) ?: return null
+        val answer = readAnswer(response) ?: return null
+        return parse(answer, request)
+    }
+
+    private fun requestBody(request: InsightRequest): JSONObject {
+        val userMessage = JSONObject()
+            .put("role", "user")
+            .put("content", prompt(request))
+        return JSONObject()
             .put("model", model)
             .put("max_tokens", 4000)
             .put("system", SYSTEM_PROMPT)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt(request))))
+            .put("messages", JSONArray().put(userMessage))
+    }
 
-        val text = withContext(io) {
+    private suspend fun sendRequest(body: JSONObject): String? =
+        withContext(io) {
             val connection = (URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
@@ -87,14 +97,15 @@ class AnthropicAnalysisClient(
             } finally {
                 connection.disconnect()
             }
-        } ?: return null
+        }
 
-        val content = JSONObject(text).optJSONArray("content") ?: return null
-        val answer = (0 until content.length())
-            .mapNotNull { content.optJSONObject(it) }
-            .firstOrNull { it.optString("type") == "text" }
-            ?.optString("text") ?: return null
-        return parse(answer, request)
+    private fun readAnswer(response: String): String? {
+        val content = JSONObject(response).optJSONArray("content") ?: return null
+        for (index in 0 until content.length()) {
+            val block = content.optJSONObject(index) ?: continue
+            if (block.optString("type") == "text") return block.optString("text")
+        }
+        return null
     }
 
     private fun parse(answer: String, request: InsightRequest): InsightResult? {
@@ -102,39 +113,48 @@ class AnthropicAnalysisClient(
         val end = answer.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         val json = runCatching { JSONObject(answer.substring(start, end + 1)) }.getOrNull() ?: return null
-        val files = request.hotspots.associate { it.id to it.fileName }
 
-        val questionsJson = json.optJSONArray("questions") ?: JSONArray()
-        val questions = (0 until questionsJson.length())
-            .mapNotNull { questionsJson.optJSONObject(it) }
-            .mapNotNull { q -> q.optString("text").takeIf { it.isNotBlank() }?.let { q to it } }
-            .take(24)
-            .mapIndexed { index, (q, questionText) ->
-                val hotspotId = q.optString("hotspotId").takeIf { it in files }
-                Question(
-                    id = "q${index + 1}",
-                    number = index + 1,
-                    text = questionText,
-                    category = q.optString("category").ifBlank { "Архитектура" },
-                    file = hotspotId?.let { files[it] } ?: q.optString("file"),
-                    hotspotId = hotspotId
-                )
-            }
-
-        fun strings(key: String): List<String> {
-            val array = json.optJSONArray(key) ?: return emptyList()
-            return (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }
-        }
-
-        val why = json.optJSONObject("whyImportant")
+        val hotspotFiles = request.hotspots.associate { hotspot -> hotspot.id to hotspot.fileName }
+        val explanations = json.optJSONObject("whyImportant")
         return InsightResult(
             summary = json.optString("summary").takeIf { it.isNotBlank() },
             levelFit = json.optString("levelFit").takeIf { it.isNotBlank() },
-            strengths = strings("strengths"),
-            weaknesses = strings("weaknesses"),
-            questions = questions,
-            whyImportant = why?.keys()?.asSequence()?.associateWith { why.optString(it) }.orEmpty()
+            strengths = json.readNonBlankStrings("strengths"),
+            weaknesses = json.readNonBlankStrings("weaknesses"),
+            questions = readQuestions(json.optJSONArray("questions"), hotspotFiles),
+            whyImportant = explanations?.keys()?.asSequence()
+                ?.associateWith { id -> explanations.optString(id) }.orEmpty()
         )
+    }
+
+    private fun readQuestions(questionArray: JSONArray?, hotspotFiles: Map<String, String>): List<Question> {
+        if (questionArray == null) return emptyList()
+
+        val questions = mutableListOf<Question>()
+        for (index in 0 until questionArray.length()) {
+            if (questions.size == MAX_QUESTIONS) break
+            val item = questionArray.optJSONObject(index) ?: continue
+            val text = item.optString("text")
+            if (text.isBlank()) continue
+
+            val hotspotId = item.optString("hotspotId").takeIf { id -> id in hotspotFiles }
+            val fileName = if (hotspotId == null) item.optString("file") else hotspotFiles.getValue(hotspotId)
+            val number = questions.size + 1
+            questions += Question(
+                id = "q$number",
+                number = number,
+                text = text,
+                category = item.optString("category").ifBlank { "Архитектура" },
+                file = fileName,
+                hotspotId = hotspotId
+            )
+        }
+        return questions
+    }
+
+    private fun JSONObject.readNonBlankStrings(key: String): List<String> {
+        val values = optJSONArray(key) ?: return emptyList()
+        return (0 until values.length()).map { index -> values.optString(index) }.filter { it.isNotBlank() }
     }
 
     private fun prompt(request: InsightRequest): String = buildString {
@@ -161,6 +181,7 @@ class AnthropicAnalysisClient(
     }
 
     private companion object {
+        const val MAX_QUESTIONS = 24
         const val SYSTEM_PROMPT =
             "Ты помогаешь техническому интервьюеру подготовиться к собеседованию по реальному коду кандидата. " +
                 "Пиши по-русски, кратко и конкретно, ссылаясь на файлы и функции из присланного кода. " +

@@ -1,10 +1,5 @@
 package com.example.aicodescreening.repositoryanalysis.skills
 
-import com.example.aicodescreening.model.CodeLine
-import com.example.aicodescreening.model.Evidence
-import com.example.aicodescreening.model.SkillAssessment
-import com.example.aicodescreening.model.SkillStatus
-import com.example.aicodescreening.repositoryanalysis.RepositoryHeuristics
 import com.example.aicodescreening.repositoryanalysis.RoleProfile
 
 /** Критерий навыка: что ищем в коде, как это объяснить и о чём спросить. */
@@ -403,76 +398,5 @@ internal object Rubrics {
         "backend" -> backend
         "kmp" -> multiplatform
         else -> android
-    }
-}
-
-/**
- * Строит матрицу навыков по всем Kotlin-файлам снимка.
- * Подтверждено — найдены свидетельства по нескольким критериям; Обсудить — по одному;
- * Недостаточно данных — свидетельств нет, указывается причина (AC-03).
- */
-internal object SkillEvaluator {
-    private const val WINDOW = 5
-
-    fun evaluate(rubric: Rubric, files: Map<String, String>): List<SkillAssessment> {
-        val sources = files.filterKeys { RepositoryHeuristics.isCodeFile(it) }
-        val prepared = sources.mapValues { (_, text) -> text.replace("\r\n", "\n").replace('\t', ' ').split('\n') }
-        return rubric.skills.map { skill ->
-            val evidence = skill.criteria.mapNotNull { criterion -> findEvidence(criterion, prepared) }
-            val (status, reason) = when {
-                evidence.isEmpty() -> SkillStatus.INSUFFICIENT to insufficientReason(skill, sources.size)
-                evidence.size >= 2 || skill.criteria.size == 1 ->
-                    SkillStatus.CONFIRMED to "Найдено свидетельств: ${evidence.size} из ${skill.criteria.size} критериев."
-                else -> SkillStatus.DISCUSS to
-                    "Найдено свидетельство только по критерию «${evidence.first().criterion}». Уточните остальное на интервью."
-            }
-            SkillAssessment(skill.id, skill.title, skill.description, status, reason, evidence)
-        }
-    }
-
-    fun fallbackQuestion(rubric: Rubric, skillId: String): String? =
-        rubric.skills.firstOrNull { it.id == skillId }?.fallbackQuestion
-
-    private fun insufficientReason(skill: SkillRule, filesCount: Int): String {
-        val missing = skill.criteria.joinToString("; ") { it.title.replaceFirstChar { c -> c.lowercase() } }
-        return "В $filesCount Kotlin-файлах не найдено признаков: $missing. Это не нулевая оценка — уточните навык на интервью."
-    }
-
-    private fun findEvidence(criterion: Criterion, files: Map<String, List<String>>): Evidence? {
-        // Предпочитаем основной код тестам (кроме тестовых критериев) и файлы с большим числом совпадений.
-        val best = files.entries
-            .filter { (path, _) -> RepositoryHeuristics.isTestFile(path) == criterion.testsOnly }
-            .mapNotNull { (path, lines) ->
-                val hits = lines.indices.filter { criterion.pattern.containsMatchIn(lines[it]) && !isComment(lines[it]) }
-                if (hits.isEmpty()) null else Triple(path, lines, hits)
-            }
-            .maxByOrNull { it.third.size }
-            ?: return null
-        val (path, lines, hits) = best
-        val center = hits.first()
-        val start = (center - WINDOW).coerceAtLeast(0)
-        val end = (center + WINDOW).coerceAtMost(lines.lastIndex)
-        val indent = (start..end).map { lines[it] }.filter { it.isNotBlank() }
-            .minOfOrNull { it.length - it.trimStart().length } ?: 0
-        val code = (start..end).map { i ->
-            val raw = lines[i]
-            val text = (if (raw.length >= indent) raw.substring(indent) else raw.trimStart()).trimEnd()
-            CodeLine(i + 1, if (text.length > 120) text.take(117) + "..." else text, i in hits)
-        }
-        val fileName = path.substringAfterLast('/')
-        return Evidence(
-            criterion = criterion.title,
-            explanation = criterion.explanation,
-            path = path,
-            startLine = start + 1,
-            endLine = end + 1,
-            code = code,
-            question = criterion.question.replace("{file}", fileName)
-        )
-    }
-
-    private fun isComment(line: String): Boolean {
-        val trimmed = line.trimStart()
-        return trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")
     }
 }

@@ -14,6 +14,7 @@ import com.example.aicodescreening.repositoryanalysis.github.RepositoryInfo
 import com.example.aicodescreening.repositoryanalysis.github.RepositorySnapshot
 import com.example.aicodescreening.repositoryanalysis.github.SnapshotLimits
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -61,6 +62,32 @@ class AnalysisEngineTest {
         assertTrue(report.questions.all { it.text.isNotBlank() && !it.text.contains("{") })
         assertEquals(report.questions.indices.map { it + 1 }, report.questions.map { it.number })
         assertTrue(report.levelFit.contains("Middle"))
+    }
+
+    @Test
+    fun cancellationDuringEnrichmentDoesNotPublishACompletedReport() = runTest {
+        val cancellation = CancellationException("Тестовая отмена")
+        val modelClient = object : CodeAnalysisClient {
+            override val isEnabled = true
+
+            override suspend fun enrich(request: InsightRequest): InsightResult? {
+                throw cancellation
+            }
+        }
+        val github = FakeGitHub(sampleFiles, sha)
+        val engine = AnalysisEngine(github, insights = modelClient)
+        val statuses = mutableListOf<AnalysisStatus>()
+
+        try {
+            engine.analyze("alexdev", "shop-android", settings) { update ->
+                statuses += update.status
+            }
+            fail("Ожидалась отмена анализа")
+        } catch (error: CancellationException) {
+            assertEquals(cancellation, error)
+        }
+
+        assertTrue(AnalysisStatus.COMPLETED !in statuses)
     }
 
     @Test
