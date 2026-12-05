@@ -29,6 +29,12 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import java.util.UUID
 import kotlin.time.Duration.Companion.hours
+import com.aicodescreening.application.analysis.AnalysisWorker
+import com.aicodescreening.infrastructure.github.GitHubRepositoryClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 fun main() {
     val config = loadServerConfig()
@@ -40,6 +46,7 @@ fun main() {
         val tokens = SecureSessionTokens()
         val createSession = CreateSession(database.sessionRepository(), tokens)
         val authenticateSession = AuthenticateSession(database.activeSessionRepository(), tokens)
+        val worker = AnalysisWorker(database.analysisJobRepository(), GitHubRepositoryClient())
 
         embeddedServer(Netty, host = config.host, port = config.port) {
             configureSessionAuthentication(authenticateSession)
@@ -48,6 +55,22 @@ fun main() {
                 sessionRequestsPerHour = config.sessionRequestsPerHour,
                 analysisRepository = database.analysisRepository()
             )
+            repeat(2) {
+                launch {
+                    while (isActive) {
+                        try {
+                            if (!worker.processNext()) {
+                                delay(1_000)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            log.error("Ошибка фоновой обработки анализа", error)
+                            delay(1_000)
+                        }
+                    }
+                }
+            }
         }.start(wait = true)
     }
 }

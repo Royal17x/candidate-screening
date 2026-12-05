@@ -1,0 +1,132 @@
+package com.aicodescreening.infrastructure.github
+
+import com.aicodescreening.application.analysis.RepositoryFetchException
+import com.aicodescreening.application.analysis.RepositoryRevision
+import com.aicodescreening.application.analysis.RepositorySnapshotSource
+import com.aicodescreening.application.analysis.RepositoryTree
+import com.aicodescreening.application.analysis.RepositoryTreeEntry
+import com.aicodescreening.domain.analysis.GitHubRepository
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+class GitHubRepositoryClient : RepositorySnapshotSource {
+    private val http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(5))
+        .build()
+
+    override suspend fun resolveRevision(repositoryUrl: String): RepositoryRevision {
+        val root = repoPath(repositoryUrl)
+        val metadata = get(root) as? JsonObject ?: invalidResponse()
+        val branch = metadata.text("default_branch")
+        val ref = URLEncoder.encode(branch, Charsets.UTF_8)
+
+        val commits = get("$root/commits?sha=$ref&per_page=1") as? JsonArray
+            ?: invalidResponse()
+        val commit = commits.firstOrNull() as? JsonObject ?: invalidResponse()
+        val details = commit["commit"] as? JsonObject ?: invalidResponse()
+        val tree = details["tree"] as? JsonObject ?: invalidResponse()
+
+        return RepositoryRevision(
+            branch = branch,
+            commitSha = commit.text("sha"),
+            treeSha = tree.text("sha")
+        )
+    }
+
+    override suspend fun fetchTree(repositoryUrl: String, treeSha: String): RepositoryTree {
+        if (!treeSha.matches(Regex("[0-9a-f]{40}"))) invalidResponse()
+
+        val result = get("${repoPath(repositoryUrl)}/git/trees/$treeSha?recursive=1")
+                as? JsonObject ?: invalidResponse()
+        val items = result["tree"] as? JsonArray ?: invalidResponse()
+
+        val entries = items.take(10_000).mapNotNull { item ->
+            val entry = item as? JsonObject ?: invalidResponse()
+            val path = entry.text("path")
+            if (path.toByteArray(Charsets.UTF_8).size > 2_000) {
+                return@mapNotNull null
+            }
+
+            RepositoryTreeEntry(
+                path = path,
+                kind = entry.text("type"),
+                mode = entry.text("mode"),
+                objectSha = entry.text("sha"),
+                sizeBytes = (entry["size"] as? JsonPrimitive)?.longOrNull
+            )
+        }
+
+        return RepositoryTree(
+            entries = entries,
+            truncated = entries.size < items.size ||
+                    (result["truncated"] as? JsonPrimitive)?.content == "true"
+        )
+    }
+
+    private fun repoPath(url: String): String {
+        val repo = GitHubRepository.parse(url)
+            ?: throw RepositoryFetchException("INVALID_REPOSITORY_URL")
+        return "/repos/${repo.owner}/${repo.name}"
+    }
+
+    private suspend fun get(path: String): JsonElement {
+        val request = HttpRequest.newBuilder(URI.create("https://api.github.com$path"))
+            .timeout(Duration.ofSeconds(20))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "candidate-screening")
+            .GET()
+            .build()
+
+        return try {
+            withTimeoutOrNull(20_000) {
+                runInterruptible(Dispatchers.IO) {
+                    val response = http.send(request, HttpResponse.BodyHandlers.ofInputStream())
+
+                    response.body().use { body ->
+                        when (response.statusCode()) {
+                            200 -> Unit
+                            404 -> throw RepositoryFetchException("REPOSITORY_NOT_ACCESSIBLE")
+                            409 -> throw RepositoryFetchException("REPOSITORY_EMPTY")
+                            403, 429 -> throw RepositoryFetchException("GITHUB_ACCESS_LIMITED")
+                            else -> throw RepositoryFetchException("GITHUB_UNAVAILABLE")
+                        }
+
+                        val maxBytes = 8 * 1024 * 1024
+                        val bytes = body.readNBytes(maxBytes + 1)
+                        if (bytes.size > maxBytes) {
+                            throw RepositoryFetchException("GITHUB_RESPONSE_TOO_LARGE")
+                        }
+
+                        Json.parseToJsonElement(bytes.toString(Charsets.UTF_8))
+                    }
+                }
+            } ?: throw RepositoryFetchException("GITHUB_TIMEOUT")
+        } catch (_: IOException) {
+            throw RepositoryFetchException("GITHUB_UNAVAILABLE")
+        } catch (_: SerializationException) {
+            invalidResponse()
+        }
+    }
+
+    private fun JsonObject.text(name: String): String =
+        (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: invalidResponse()
+
+    private fun invalidResponse(): Nothing =
+        throw RepositoryFetchException("GITHUB_INVALID_RESPONSE")
+}

@@ -16,6 +16,7 @@ dependencies {
     implementation(libs.coroutines.core)
 
     implementation(libs.exposed.json)
+    implementation(libs.serialization.json)
     implementation(libs.hikari)
     implementation(libs.flyway.core)
 

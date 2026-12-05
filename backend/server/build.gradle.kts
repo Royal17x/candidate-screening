@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":backend:infrastructure"))
 
     implementation(libs.ktor.server.rate.limit)
+    implementation(libs.coroutines.core)
     implementation(libs.ktor.server.status.pages)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
