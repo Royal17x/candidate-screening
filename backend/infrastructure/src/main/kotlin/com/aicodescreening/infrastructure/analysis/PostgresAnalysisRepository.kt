@@ -189,7 +189,8 @@ internal class PostgresAnalysisRepository(
                         kind = row[RepositoryTreeEntriesTable.kind],
                         mode = row[RepositoryTreeEntriesTable.mode],
                         objectSha = row[RepositoryTreeEntriesTable.objectSha],
-                        sizeBytes = row[RepositoryTreeEntriesTable.sizeBytes]
+                        sizeBytes = row[RepositoryTreeEntriesTable.sizeBytes],
+                        fileId = row[RepositoryTreeEntriesTable.fileId]
                     )
                 },
                 nextCursor = if (rows.size > limit) {

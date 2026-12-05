@@ -42,6 +42,7 @@ internal object IdempotencyRecordsTable : Table("idempotency_records") {
 
 internal object RepositoryTreeEntriesTable : Table("repository_tree_entries") {
     val analysisId = javaUUID("analysis_id")
+    val fileId = javaUUID("file_id").databaseGenerated()
     val path = text("path")
     val kind = text("kind")
     val mode = text("mode")

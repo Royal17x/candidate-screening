@@ -200,7 +200,13 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository) {
                 AnalysisTreeResponse(
                     commitSha = page.commitSha,
                     entries = page.entries.map { entry ->
-                        AnalysisTreeEntry(entry.path, entry.kind, entry.mode, entry.sizeBytes)
+                        AnalysisTreeEntry(
+                            path = entry.path,
+                            kind = entry.kind,
+                            mode = entry.mode,
+                            sizeBytes = entry.sizeBytes,
+                            fileId = entry.fileId?.takeIf { entry.kind == "blob" }?.toString()
+                        )
                     },
                     nextCursor = page.nextCursor,
                     truncated = page.truncated

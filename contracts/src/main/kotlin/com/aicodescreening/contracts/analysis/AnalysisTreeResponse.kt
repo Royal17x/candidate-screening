@@ -15,5 +15,6 @@ data class AnalysisTreeEntry(
     val path: String,
     val kind: String,
     val mode: String,
-    val sizeBytes: Long?
+    val sizeBytes: Long?,
+    val fileId: String? = null
 )

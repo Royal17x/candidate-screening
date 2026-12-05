@@ -2,6 +2,9 @@ package com.aicodescreening.infrastructure.analysis
 
 import com.aicodescreening.application.analysis.CreateAnalysisResult
 import com.aicodescreening.application.analysis.NewAnalysis
+import com.aicodescreening.application.analysis.RepositoryRevision
+import com.aicodescreening.application.analysis.RepositoryTree
+import com.aicodescreening.application.analysis.RepositoryTreeEntry
 import com.aicodescreening.domain.session.Session
 import com.aicodescreening.infrastructure.database.DatabaseConfig
 import com.aicodescreening.infrastructure.database.DatabaseConnection
@@ -15,6 +18,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
 
 class PostgresAnalysisJobRepositoryTest {
@@ -80,6 +84,17 @@ class PostgresAnalysisJobRepositoryTest {
                 val stale = winner.copy(leaseToken = UUID.randomUUID())
                 assertEquals(false, jobs.fail(stale, "TEST_FAILURE"))
                 assertEquals(true, jobs.renew(winner))
+
+                val revision = RepositoryRevision("main", "a".repeat(40), "b".repeat(40))
+                val entry = RepositoryTreeEntry("README.md", "blob", "100644", "c".repeat(40), 12)
+                assertEquals(true, jobs.saveRevision(winner, revision))
+                assertEquals(true, jobs.publishTree(winner, RepositoryTree(listOf(entry), false)))
+
+                val first = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
+                val second = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
+                assertEquals(revision.commitSha, first.commitSha)
+                assertNotNull(first.entries.single().fileId)
+                assertEquals(first.entries.single().fileId, second.entries.single().fileId)
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.aicodescreening.application.analysis
 
+import java.util.UUID
+
 data class RepositoryRevision(
     val branch: String,
     val commitSha: String,
@@ -11,7 +13,8 @@ data class RepositoryTreeEntry(
     val kind: String,
     val mode: String,
     val objectSha: String,
-    val sizeBytes: Long?
+    val sizeBytes: Long?,
+    val fileId: UUID? = null
 )
 
 data class RepositoryTree(
