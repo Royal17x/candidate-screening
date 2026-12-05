@@ -1,5 +1,10 @@
 package com.aicodescreening.infrastructure.github
 
+import com.aicodescreening.application.analysis.AnalysisFileError
+import com.aicodescreening.application.analysis.AnalysisFileException
+import com.aicodescreening.application.analysis.MAX_TEXT_FILE_BYTES
+import com.aicodescreening.application.analysis.RepositoryBlobSource
+
 import com.aicodescreening.application.analysis.RepositoryFetchException
 import com.aicodescreening.application.analysis.RepositoryRevision
 import com.aicodescreening.application.analysis.RepositorySnapshotSource
@@ -13,6 +18,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
@@ -24,7 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-class GitHubRepositoryClient : RepositorySnapshotSource {
+class GitHubRepositoryClient : RepositorySnapshotSource, RepositoryBlobSource {
     private val http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(5))
         .build()
@@ -78,13 +84,46 @@ class GitHubRepositoryClient : RepositorySnapshotSource {
         )
     }
 
+    override suspend fun fetchBlob(repositoryUrl: String, objectSha: String): ByteArray {
+        if (!objectSha.matches(Regex("[0-9a-f]{40}"))) invalidResponse()
+
+        val blob = try {
+            get("${repoPath(repositoryUrl)}/git/blobs/$objectSha", maxBytes = 512 * 1024)
+                as? JsonObject ?: invalidResponse()
+        } catch (error: RepositoryFetchException) {
+            when (error.code) {
+                "REPOSITORY_NOT_ACCESSIBLE" ->
+                    throw AnalysisFileException(AnalysisFileError.FILE_SOURCE_NOT_FOUND)
+                "GITHUB_RESPONSE_TOO_LARGE" ->
+                    throw AnalysisFileException(AnalysisFileError.FILE_TOO_LARGE)
+                else -> throw error
+            }
+        }
+
+        if (blob.text("sha") != objectSha || blob.text("encoding") != "base64") {
+            invalidResponse()
+        }
+
+        val encoded = blob.text("content").replace("\n", "").replace("\r", "")
+        val maxEncodedLength = 4 * ((MAX_TEXT_FILE_BYTES + 2) / 3)
+        if (encoded.length > maxEncodedLength) {
+            throw AnalysisFileException(AnalysisFileError.FILE_TOO_LARGE)
+        }
+
+        return try {
+            Base64.getDecoder().decode(encoded)
+        } catch (_: IllegalArgumentException) {
+            invalidResponse()
+        }
+    }
+
     private fun repoPath(url: String): String {
         val repo = GitHubRepository.parse(url)
             ?: throw RepositoryFetchException("INVALID_REPOSITORY_URL")
         return "/repos/${repo.owner}/${repo.name}"
     }
 
-    private suspend fun get(path: String): JsonElement {
+    private suspend fun get(path: String, maxBytes: Int = 8 * 1024 * 1024): JsonElement {
         val request = HttpRequest.newBuilder(URI.create("https://api.github.com$path"))
             .timeout(Duration.ofSeconds(20))
             .header("Accept", "application/vnd.github+json")
@@ -106,7 +145,6 @@ class GitHubRepositoryClient : RepositorySnapshotSource {
                             else -> throw RepositoryFetchException("GITHUB_UNAVAILABLE")
                         }
 
-                        val maxBytes = 8 * 1024 * 1024
                         val bytes = body.readNBytes(maxBytes + 1)
                         if (bytes.size > maxBytes) {
                             throw RepositoryFetchException("GITHUB_RESPONSE_TOO_LARGE")

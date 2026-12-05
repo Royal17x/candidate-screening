@@ -37,6 +37,16 @@ data class RepositoryTreePage(
     val truncated: Boolean
 )
 
+data class SnapshotFile(
+    val repositoryUrl: String,
+    val commitSha: String,
+    val objectSha: String,
+    val path: String,
+    val mode: String,
+    val kind: String,
+    val sizeBytes: Long?
+)
+
 interface AnalysisRepository {
     suspend fun create(request: NewAnalysis): CreateAnalysisResult
     suspend fun findByOwnerAndId(ownerSessionId: UUID, id: UUID): Analysis?
@@ -46,4 +56,6 @@ interface AnalysisRepository {
         cursor: String?,
         limit: Int
     ): RepositoryTreePage?
+
+    suspend fun findFile(ownerSessionId: UUID, id: UUID, fileId: UUID): SnapshotFile?
 }

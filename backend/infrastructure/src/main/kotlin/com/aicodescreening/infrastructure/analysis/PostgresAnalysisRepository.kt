@@ -24,6 +24,7 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import com.aicodescreening.application.analysis.RepositoryTreeEntry
+import com.aicodescreening.application.analysis.SnapshotFile
 import com.aicodescreening.application.analysis.RepositoryTreePage
 
 private const val QUEUED = "QUEUED"
@@ -199,6 +200,40 @@ internal class PostgresAnalysisRepository(
                     null
                 },
                 truncated = analysis[AnalysesTable.treeTruncated]
+            )
+        }
+    }
+
+    override suspend fun findFile(
+        ownerSessionId: UUID,
+        id: UUID,
+        fileId: UUID
+    ): SnapshotFile? = withContext(Dispatchers.IO) {
+        transaction(db = database) {
+            val analysis = AnalysesTable.selectAll()
+                .where {
+                    (AnalysesTable.id eq id) and
+                        (AnalysesTable.ownerSessionId eq ownerSessionId) and
+                        (AnalysesTable.treeReady eq true) and
+                        (AnalysesTable.accessMode eq "PUBLIC")
+                }
+                .singleOrNull() ?: return@transaction null
+
+            val entry = RepositoryTreeEntriesTable.selectAll()
+                .where {
+                    (RepositoryTreeEntriesTable.analysisId eq id) and
+                        (RepositoryTreeEntriesTable.fileId eq fileId)
+                }
+                .singleOrNull() ?: return@transaction null
+
+            SnapshotFile(
+                repositoryUrl = analysis[AnalysesTable.repositoryUrl],
+                commitSha = checkNotNull(analysis[AnalysesTable.commitSha]),
+                objectSha = entry[RepositoryTreeEntriesTable.objectSha],
+                path = entry[RepositoryTreeEntriesTable.path],
+                mode = entry[RepositoryTreeEntriesTable.mode],
+                kind = entry[RepositoryTreeEntriesTable.kind],
+                sizeBytes = entry[RepositoryTreeEntriesTable.sizeBytes]
             )
         }
     }

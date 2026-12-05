@@ -1,6 +1,7 @@
 package com.aicodescreening.server
 
 import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.analysis.ReadAnalysisFile
 import com.aicodescreening.application.session.AuthenticateSession
 import com.aicodescreening.application.session.CreateSession
 import com.aicodescreening.contracts.error.ApiError
@@ -46,14 +47,17 @@ fun main() {
         val tokens = SecureSessionTokens()
         val createSession = CreateSession(database.sessionRepository(), tokens)
         val authenticateSession = AuthenticateSession(database.activeSessionRepository(), tokens)
-        val worker = AnalysisWorker(database.analysisJobRepository(), GitHubRepositoryClient())
+        val github = GitHubRepositoryClient()
+        val analyses = database.analysisRepository()
+        val worker = AnalysisWorker(database.analysisJobRepository(), github)
 
         embeddedServer(Netty, host = config.host, port = config.port) {
             configureSessionAuthentication(authenticateSession)
             module(
                 createSession = createSession,
                 sessionRequestsPerHour = config.sessionRequestsPerHour,
-                analysisRepository = database.analysisRepository()
+                analysisRepository = analyses,
+                readFile = ReadAnalysisFile(analyses, github)
             )
             repeat(2) {
                 launch {
@@ -78,7 +82,8 @@ fun main() {
 fun Application.module(
     createSession: CreateSession? = null,
     sessionRequestsPerHour: Int = DEFAULT_SESSION_REQUESTS_PER_HOUR,
-    analysisRepository: AnalysisRepository? = null
+    analysisRepository: AnalysisRepository? = null,
+    readFile: ReadAnalysisFile? = null
 ) {
     log.info("Настройка маршрутов приложения")
 
@@ -136,7 +141,7 @@ fun Application.module(
         }
 
         if (analysisRepository != null) {
-            analysisRoutes(analysisRepository)
+            analysisRoutes(analysisRepository, readFile)
         }
     }
 }

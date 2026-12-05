@@ -3,6 +3,7 @@ package com.aicodescreening.server.analysis
 import com.aicodescreening.application.analysis.AnalysisRepository
 import com.aicodescreening.application.analysis.CreateAnalysisResult
 import com.aicodescreening.application.analysis.NewAnalysis
+import com.aicodescreening.application.analysis.ReadAnalysisFile
 import com.aicodescreening.contracts.analysis.AnalysisStatus
 import com.aicodescreening.contracts.analysis.AnalysisStatusResponse
 import com.aicodescreening.contracts.analysis.CreateAnalysisRequest
@@ -30,7 +31,7 @@ import kotlinx.serialization.json.Json
 
 private val settingsJson = Json { encodeDefaults = true }
 
-internal fun Route.analysisRoutes(repository: AnalysisRepository) {
+internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: ReadAnalysisFile? = null) {
     authenticate(SESSION_AUTH) {
         post("/v1/analyses") {
             val request = try {
@@ -213,13 +214,16 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository) {
                 )
             )
         }
+        if (readFile != null) {
+            analysisFileRoutes(readFile)
+        }
     }
 }
 
-private fun ApplicationCall.ownerSessionId(): UUID =
+internal fun ApplicationCall.ownerSessionId(): UUID =
     UUID.fromString(checkNotNull(principal<UserIdPrincipal>()).name)
 
-private fun parseAnalysisId(value: String?): UUID? {
+internal fun parseAnalysisId(value: String?): UUID? {
     if (value == null) return null
 
     return try {
@@ -229,7 +233,7 @@ private fun parseAnalysisId(value: String?): UUID? {
     }
 }
 
-private suspend fun ApplicationCall.respondAnalysisError(
+internal suspend fun ApplicationCall.respondAnalysisError(
     status: HttpStatusCode,
     code: String,
     message: String,

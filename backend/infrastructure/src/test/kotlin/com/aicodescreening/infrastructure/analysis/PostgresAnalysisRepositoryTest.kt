@@ -1,7 +1,11 @@
 package com.aicodescreening.infrastructure.analysis
 
+import com.aicodescreening.application.analysis.AnalysisFileError
+import com.aicodescreening.application.analysis.AnalysisFileException
 import com.aicodescreening.application.analysis.CreateAnalysisResult
+import com.aicodescreening.application.analysis.MAX_TEXT_FILE_BYTES
 import com.aicodescreening.application.analysis.NewAnalysis
+import com.aicodescreening.application.analysis.ReadAnalysisFile
 import com.aicodescreening.application.analysis.RepositoryRevision
 import com.aicodescreening.application.analysis.RepositoryTree
 import com.aicodescreening.application.analysis.RepositoryTreeEntry
@@ -17,13 +21,14 @@ import kotlinx.coroutines.test.runTest
 import org.testcontainers.postgresql.PostgreSQLContainer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
 
 class PostgresAnalysisJobRepositoryTest {
     @Test
-    fun onlyOneWorkerCanClaimTheSameJob() = runTest(timeout = 120.seconds) {
+    fun claimsJobOnceAndReadsItsSnapshot() = runTest(timeout = 120.seconds) {
         PostgreSQLContainer("postgres:17.11-bookworm").use { postgres ->
             postgres.start()
 
@@ -93,8 +98,36 @@ class PostgresAnalysisJobRepositoryTest {
                 val first = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
                 val second = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
                 assertEquals(revision.commitSha, first.commitSha)
-                assertNotNull(first.entries.single().fileId)
-                assertEquals(first.entries.single().fileId, second.entries.single().fileId)
+                val fileId = assertNotNull(first.entries.single().fileId)
+                assertEquals(fileId, second.entries.single().fileId)
+
+                var blobReads = 0
+                val reader = ReadAnalysisFile(analyses) { url, sha ->
+                    blobReads++
+                    assertEquals(winner.repositoryUrl, url)
+                    assertEquals(entry.objectSha, sha)
+                    "one\r\ntwo\r\nthree\r\n".encodeToByteArray()
+                }
+                val foreign = assertFailsWith<AnalysisFileException> {
+                    reader.execute(UUID.randomUUID(), created.analysis.id, fileId, 1, 1)
+                }
+                assertEquals(AnalysisFileError.FILE_NOT_FOUND, foreign.error)
+                assertEquals(0, blobReads)
+
+                val slice = reader.execute(ownerId, created.analysis.id, fileId, 2, 1)
+                assertEquals(listOf("two"), slice.lines)
+                assertEquals(3, slice.totalLines)
+                assertEquals(revision.commitSha, slice.commitSha)
+
+                val binary = ReadAnalysisFile(analyses) { _, _ -> byteArrayOf(0) }
+                assertEquals(AnalysisFileError.FILE_NOT_TEXT, assertFailsWith<AnalysisFileException> {
+                    binary.execute(ownerId, created.analysis.id, fileId, 1, 1)
+                }.error)
+
+                val oversized = ReadAnalysisFile(analyses) { _, _ -> ByteArray(MAX_TEXT_FILE_BYTES + 1) }
+                assertEquals(AnalysisFileError.FILE_TOO_LARGE, assertFailsWith<AnalysisFileException> {
+                    oversized.execute(ownerId, created.analysis.id, fileId, 1, 1)
+                }.error)
             }
         }
     }
