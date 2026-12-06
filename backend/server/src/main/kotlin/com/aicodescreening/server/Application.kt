@@ -2,6 +2,7 @@ package com.aicodescreening.server
 
 import com.aicodescreening.application.analysis.AnalysisRepository
 import com.aicodescreening.application.analysis.ReadAnalysisFile
+import com.aicodescreening.application.analysis.RepositoryReportBuilder
 import com.aicodescreening.application.session.AuthenticateSession
 import com.aicodescreening.application.session.CreateSession
 import com.aicodescreening.contracts.error.ApiError
@@ -49,7 +50,7 @@ fun main() {
         val authenticateSession = AuthenticateSession(database.activeSessionRepository(), tokens)
         val github = GitHubRepositoryClient()
         val analyses = database.analysisRepository()
-        val worker = AnalysisWorker(database.analysisJobRepository(), github)
+        val worker = AnalysisWorker(database.analysisJobRepository(), github, RepositoryReportBuilder(github))
 
         embeddedServer(Netty, host = config.host, port = config.port) {
             configureSessionAuthentication(authenticateSession)

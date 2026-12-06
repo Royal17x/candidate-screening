@@ -1,6 +1,7 @@
 package com.aicodescreening.infrastructure.analysis
 
 import com.aicodescreening.application.analysis.AnalysisJobRepository
+import com.aicodescreening.application.analysis.AnalysisReport
 import com.aicodescreening.application.analysis.ClaimedAnalysisJob
 import com.aicodescreening.application.analysis.RepositoryRevision
 import com.aicodescreening.application.analysis.RepositoryTree
@@ -11,6 +12,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -18,6 +20,7 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -89,7 +92,8 @@ internal class PostgresAnalysisJobRepository(
                         commitSha = commitSha,
                         treeSha = checkNotNull(analysis[AnalysesTable.treeSha])
                     )
-                }
+                },
+                settingsJson = analysis[AnalysesTable.settingsSnapshot]
             )
         }
     }
@@ -110,13 +114,22 @@ internal class PostgresAnalysisJobRepository(
         }
     }
 
+    override suspend fun markReportStarted(job: ClaimedAnalysisJob): Boolean = withLease(job) {
+        AnalysesTable.update({ AnalysesTable.id eq job.analysisId }) {
+            it[stage] = "ROLE_ANALYSIS"
+            it[progressPercent] = 25
+        }
+    }
+
     override suspend fun publishTree(
         job: ClaimedAnalysisJob,
-        tree: RepositoryTree
+        tree: RepositoryTree,
+        report: AnalysisReport?
     ): Boolean = withLease(job) {
         if (tree.entries.isNotEmpty()) {
             RepositoryTreeEntriesTable.batchInsert(tree.entries) { entry ->
                 this[RepositoryTreeEntriesTable.analysisId] = job.analysisId
+                entry.fileId?.let { this[RepositoryTreeEntriesTable.fileId] = it }
                 this[RepositoryTreeEntriesTable.path] = entry.path
                 this[RepositoryTreeEntriesTable.kind] = entry.kind
                 this[RepositoryTreeEntriesTable.mode] = entry.mode
@@ -124,11 +137,17 @@ internal class PostgresAnalysisJobRepository(
                 this[RepositoryTreeEntriesTable.sizeBytes] = entry.sizeBytes
             }
         }
+        if (report != null) {
+            AnalysisReportsTable.insert {
+                it[analysisId] = job.analysisId
+                it[payload] = Json.encodeToString(report)
+            }
+        }
 
         AnalysesTable.update({ AnalysesTable.id eq job.analysisId }) {
-            it[status] = "PARTIAL"
-            it[stage] = "STRUCTURE"
-            it[progressPercent] = 25
+            it[status] = if (report == null || report.isPartial) "PARTIAL" else "COMPLETED"
+            it[stage] = if (report == null) "STRUCTURE" else "PUBLISHING"
+            it[progressPercent] = if (report == null) 25 else 100
             it[treeReady] = true
             it[treeTruncated] = tree.truncated
             it[expiresAt] = OffsetDateTime.now(ZoneOffset.UTC).plusDays(7)

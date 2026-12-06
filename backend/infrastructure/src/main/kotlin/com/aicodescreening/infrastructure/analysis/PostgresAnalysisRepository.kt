@@ -2,6 +2,7 @@ package com.aicodescreening.infrastructure.analysis
 
 import com.aicodescreening.application.analysis.Analysis
 import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.analysis.AnalysisReport
 import com.aicodescreening.application.analysis.CreateAnalysisResult
 import com.aicodescreening.application.analysis.NewAnalysis
 import com.aicodescreening.infrastructure.session.SessionsTable
@@ -13,6 +14,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.or
@@ -247,6 +249,22 @@ internal class PostgresAnalysisRepository(
             )
         }
     }
+    override suspend fun findReport(ownerSessionId: UUID, id: UUID): AnalysisReport? =
+        withContext(Dispatchers.IO) {
+            transaction(db = database) {
+                val owned = AnalysesTable.select(AnalysesTable.id).where {
+                    (AnalysesTable.id eq id) and (AnalysesTable.ownerSessionId eq ownerSessionId) and
+                        (AnalysesTable.expiresAt greater Instant.now().atOffset(ZoneOffset.UTC))
+                }.any()
+                if (!owned) return@transaction null
+                AnalysisReportsTable.select(AnalysisReportsTable.payload)
+                    .where { AnalysisReportsTable.analysisId eq id }
+                    .singleOrNull()
+                    ?.get(AnalysisReportsTable.payload)
+                    ?.let { Json.decodeFromString<AnalysisReport>(it) }
+            }
+        }
+
     override suspend fun cancel(ownerSessionId: UUID, id: UUID): Analysis? =
         withContext(Dispatchers.IO) {
             transaction(db = database) {

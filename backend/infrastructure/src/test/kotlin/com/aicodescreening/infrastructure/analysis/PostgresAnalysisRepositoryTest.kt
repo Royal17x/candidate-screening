@@ -7,6 +7,7 @@ import com.aicodescreening.application.analysis.MAX_TEXT_FILE_BYTES
 import com.aicodescreening.application.analysis.NewAnalysis
 import com.aicodescreening.application.analysis.ReadAnalysisFile
 import com.aicodescreening.application.analysis.RepositoryRevision
+import com.aicodescreening.application.analysis.RepositoryReportBuilder
 import com.aicodescreening.application.analysis.RepositoryTree
 import com.aicodescreening.application.analysis.RepositoryTreeEntry
 import com.aicodescreening.domain.session.Session
@@ -92,9 +93,17 @@ class PostgresAnalysisJobRepositoryTest {
                 assertEquals(true, jobs.renew(winner))
 
                 val revision = RepositoryRevision("main", "a".repeat(40), "b".repeat(40))
-                val entry = RepositoryTreeEntry("README.md", "blob", "100644", "c".repeat(40), 12)
+                val entry = RepositoryTreeEntry("index.html", "blob", "100644", "c".repeat(40), 12, UUID.randomUUID())
+                val tree = RepositoryTree(listOf(entry), false)
+                val report = RepositoryReportBuilder { _, _ ->
+                    "<!doctype html>\n<html>\n</html>".encodeToByteArray()
+                }.build(winner, revision, tree)
                 assertEquals(true, jobs.saveRevision(winner, revision))
-                assertEquals(true, jobs.publishTree(winner, RepositoryTree(listOf(entry), false)))
+                assertEquals(true, jobs.publishTree(winner, tree, report))
+                assertEquals(report, analyses.findReport(ownerId, created.analysis.id))
+                assertNull(analyses.findReport(UUID.randomUUID(), created.analysis.id))
+                assertEquals("HTML", report.technologies.single().name)
+                assertEquals(2, report.questions.single().evidence.fromLine)
 
                 val first = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
                 val second = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))

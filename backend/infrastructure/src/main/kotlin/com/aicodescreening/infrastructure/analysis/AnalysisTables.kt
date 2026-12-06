@@ -50,3 +50,8 @@ internal object RepositoryTreeEntriesTable : Table("repository_tree_entries") {
     val objectSha = text("object_sha")
     val sizeBytes = long("size_bytes").nullable()
 }
+
+internal object AnalysisReportsTable : Table("analysis_reports") {
+    val analysisId = javaUUID("analysis_id")
+    val payload = jsonb<String>("payload", { it }, { it })
+}

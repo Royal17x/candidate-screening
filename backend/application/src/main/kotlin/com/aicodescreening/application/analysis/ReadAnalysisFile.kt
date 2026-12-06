@@ -52,21 +52,7 @@ class ReadAnalysisFile(
         }
 
         val bytes = source.fetchBlob(file.repositoryUrl, file.objectSha)
-        if (bytes.size > MAX_TEXT_FILE_BYTES) {
-            throw AnalysisFileException(AnalysisFileError.FILE_TOO_LARGE)
-        }
-
-        val text = try {
-            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
-        } catch (_: CharacterCodingException) {
-            throw AnalysisFileException(AnalysisFileError.FILE_NOT_TEXT)
-        }
-        if (text.any { it.isISOControl() && it !in "\r\n\t" }) {
-            throw AnalysisFileException(AnalysisFileError.FILE_NOT_TEXT)
-        }
-        if (text.lineSequence().first() == "version https://git-lfs.github.com/spec/v1") {
-            throw AnalysisFileException(AnalysisFileError.FILE_NOT_SUPPORTED)
-        }
+        val text = decodeSnapshotText(bytes)
 
         val lines = if (text.isEmpty()) {
             emptyList()
@@ -84,4 +70,22 @@ class ReadAnalysisFile(
             lines = lines.drop(fromLine - 1).take(limit)
         )
     }
+}
+
+internal fun decodeSnapshotText(bytes: ByteArray): String {
+    if (bytes.size > MAX_TEXT_FILE_BYTES) {
+        throw AnalysisFileException(AnalysisFileError.FILE_TOO_LARGE)
+    }
+    val text = try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+    } catch (_: CharacterCodingException) {
+        throw AnalysisFileException(AnalysisFileError.FILE_NOT_TEXT)
+    }
+    if (text.any { it.isISOControl() && it !in "\r\n\t" }) {
+        throw AnalysisFileException(AnalysisFileError.FILE_NOT_TEXT)
+    }
+    if (text.lineSequence().first() == "version https://git-lfs.github.com/spec/v1") {
+        throw AnalysisFileException(AnalysisFileError.FILE_NOT_SUPPORTED)
+    }
+    return text
 }

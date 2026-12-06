@@ -1,6 +1,7 @@
 package com.aicodescreening.server.analysis
 
 import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.analysis.Analysis
 import com.aicodescreening.application.analysis.CreateAnalysisResult
 import com.aicodescreening.application.analysis.NewAnalysis
 import com.aicodescreening.application.analysis.ReadAnalysisFile
@@ -147,7 +148,8 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                 call.respondExpiredAnalysis()
                 return@get
             }
-            call.respond(analysis.toStatusResponse())
+            val warnings = repository.findReport(call.ownerSessionId(), analysis.id)?.warnings
+            call.respond(analysis.toStatusResponse(warnings))
         }
 
         get("/v1/analyses/{id}/tree") {
@@ -215,7 +217,31 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
             when {
                 analysis == null -> call.respondAnalysisNotFound()
                 analysis.isExpired() -> call.respondExpiredAnalysis()
-                else -> call.respond(analysis.toStatusResponse())
+                else -> call.respond(analysis.toStatusResponse(
+                    repository.findReport(call.ownerSessionId(), analysis.id)?.warnings
+                ))
+            }
+        }
+
+        get("/v1/analyses/{id}/report") {
+            val owner = call.ownerSessionId()
+            val id = parseAnalysisId(call.parameters["id"])
+            val analysis = id?.let { repository.findByOwnerAndId(owner, it) }
+            if (id == null || analysis == null) {
+                call.respondAnalysisNotFound()
+                return@get
+            }
+            if (analysis.isExpired()) {
+                call.respondExpiredAnalysis()
+                return@get
+            }
+            val report = repository.findReport(owner, id)
+            if (report == null) {
+                call.respondAnalysisError(
+                    HttpStatusCode.Conflict, "REPORT_NOT_AVAILABLE", "Отчёт ещё недоступен."
+                )
+            } else {
+                call.respond(report)
             }
         }
 
@@ -234,7 +260,7 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
     }
 }
 
-private fun com.aicodescreening.application.analysis.Analysis.toStatusResponse() =
+private fun Analysis.toStatusResponse(reportWarnings: List<String>? = null) =
     AnalysisStatusResponse(
         analysisId = id.toString(),
         status = AnalysisStatus.valueOf(status),
@@ -242,7 +268,7 @@ private fun com.aicodescreening.application.analysis.Analysis.toStatusResponse()
         stage = stage,
         progressPercent = progressPercent,
         cancelRequested = false,
-        warnings = if (status == "PARTIAL") {
+        warnings = reportWarnings ?: if (status == "PARTIAL") {
             listOf("Дерево репозитория готово. Отчёт пока недоступен.")
         } else {
             emptyList()

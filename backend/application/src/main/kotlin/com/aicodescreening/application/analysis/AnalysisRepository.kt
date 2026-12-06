@@ -62,6 +62,7 @@ interface AnalysisRepository {
     ): RepositoryTreePage?
 
     suspend fun findFile(ownerSessionId: UUID, id: UUID, fileId: UUID): SnapshotFile?
+    suspend fun findReport(ownerSessionId: UUID, id: UUID): AnalysisReport?
     suspend fun cancel(ownerSessionId: UUID, id: UUID): Analysis?
     suspend fun delete(ownerSessionId: UUID, id: UUID): Boolean
     suspend fun purgeExpired()
