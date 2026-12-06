@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -162,12 +163,22 @@ class PostgresAnalysisJobRepositoryTest {
                     analyses.create(NewAnalysis(ownerId, UUID.randomUUID(), winner.repositoryUrl, "PUBLIC", "{}"))
                 ).analysis
                 val running = assertNotNull(jobs.claimNext())
+                DriverManager.getConnection(config.jdbcUrl, config.user, config.password).use { connection ->
+                    connection.prepareStatement("UPDATE analysis_jobs SET lease_until = now() WHERE analysis_id = ?").use { statement ->
+                        statement.setObject(1, next.id)
+                        assertEquals(1, statement.executeUpdate())
+                    }
+                }
+                val recovered = assertNotNull(jobs.claimNext())
+                assertEquals(running.analysisId, recovered.analysisId)
+                assertNotEquals(running.leaseToken, recovered.leaseToken)
+                assertEquals(false, jobs.renew(running))
                 assertNull(analyses.cancel(UUID.randomUUID(), next.id))
                 val cancelled = assertNotNull(analyses.cancel(ownerId, next.id))
                 assertEquals("CANCELLED", cancelled.status)
                 assertNotNull(cancelled.expiresAt)
                 assertEquals(cancelled, analyses.cancel(ownerId, next.id))
-                assertEquals(false, jobs.publishTree(running, RepositoryTree(listOf(entry), false)))
+                assertEquals(false, jobs.publishTree(recovered, RepositoryTree(listOf(entry), false)))
                 assertEquals(true, analyses.delete(ownerId, next.id))
                 assertNull(analyses.findByOwnerAndId(ownerId, next.id))
 
