@@ -59,6 +59,12 @@ internal class PostgresAnalysisJobRepository(
             val analysis = AnalysesTable.selectAll()
                 .where { AnalysesTable.id eq analysisId }
                 .single()
+            if (job[AnalysisJobsTable.status] == "QUEUED" &&
+                analysis[AnalysesTable.createdAt].isBefore(now.minusMinutes(15))
+            ) {
+                closeAsFailed(analysisId, "QUEUE_WAIT_TIMEOUT")
+                return@transaction null
+            }
             val token = UUID.randomUUID()
 
             AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq analysisId }) {
@@ -125,6 +131,7 @@ internal class PostgresAnalysisJobRepository(
             it[progressPercent] = 25
             it[treeReady] = true
             it[treeTruncated] = tree.truncated
+            it[expiresAt] = OffsetDateTime.now(ZoneOffset.UTC).plusDays(7)
         }
 
         AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq job.analysisId }) {
@@ -143,6 +150,7 @@ internal class PostgresAnalysisJobRepository(
         AnalysesTable.update({ AnalysesTable.id eq analysisId }) {
             it[status] = "FAILED"
             it[failureCode] = code
+            it[expiresAt] = OffsetDateTime.now(ZoneOffset.UTC).plusDays(7)
         }
 
         AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq analysisId }) {

@@ -21,7 +21,7 @@ data class AnalysisFileSlice(
 )
 
 enum class AnalysisFileError {
-    FILE_NOT_FOUND, FILE_SOURCE_NOT_FOUND, FILE_NOT_SUPPORTED, FILE_TOO_LARGE, FILE_NOT_TEXT
+    FILE_NOT_FOUND, FILE_SOURCE_NOT_FOUND, FILE_NOT_SUPPORTED, FILE_TOO_LARGE, FILE_NOT_TEXT, ANALYSIS_EXPIRED
 }
 
 class AnalysisFileException(val error: AnalysisFileError) : RuntimeException(error.name)
@@ -38,6 +38,9 @@ class ReadAnalysisFile(
         limit: Int
     ): AnalysisFileSlice {
         require(fromLine > 0 && limit in 1..MAX_FILE_PAGE_LINES)
+        if (analyses.findByOwnerAndId(ownerSessionId, analysisId)?.isExpired() == true) {
+            throw AnalysisFileException(AnalysisFileError.ANALYSIS_EXPIRED)
+        }
         val file = analyses.findFile(ownerSessionId, analysisId, fileId)
             ?: throw AnalysisFileException(AnalysisFileError.FILE_NOT_FOUND)
 

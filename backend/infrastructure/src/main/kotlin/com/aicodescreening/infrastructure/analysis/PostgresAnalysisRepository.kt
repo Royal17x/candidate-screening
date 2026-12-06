@@ -15,11 +15,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -164,7 +170,9 @@ internal class PostgresAnalysisRepository(
                 .where {
                     (AnalysesTable.id eq id) and
                             (AnalysesTable.ownerSessionId eq ownerSessionId) and
-                            (AnalysesTable.treeReady eq true)
+                            (AnalysesTable.treeReady eq true) and
+                            (AnalysesTable.expiresAt.isNull() or
+                                (AnalysesTable.expiresAt greater Instant.now().atOffset(ZoneOffset.UTC)))
                 }
                 .singleOrNull() ?: return@transaction null
 
@@ -215,7 +223,9 @@ internal class PostgresAnalysisRepository(
                     (AnalysesTable.id eq id) and
                         (AnalysesTable.ownerSessionId eq ownerSessionId) and
                         (AnalysesTable.treeReady eq true) and
-                        (AnalysesTable.accessMode eq "PUBLIC")
+                        (AnalysesTable.accessMode eq "PUBLIC") and
+                        (AnalysesTable.expiresAt.isNull() or
+                            (AnalysesTable.expiresAt greater Instant.now().atOffset(ZoneOffset.UTC)))
                 }
                 .singleOrNull() ?: return@transaction null
 
@@ -237,6 +247,69 @@ internal class PostgresAnalysisRepository(
             )
         }
     }
+    override suspend fun cancel(ownerSessionId: UUID, id: UUID): Analysis? =
+        withContext(Dispatchers.IO) {
+            transaction(db = database) {
+                if (!lockOwnedJob(ownerSessionId, id)) return@transaction null
+                val analysis = AnalysesTable.selectAll().where { AnalysesTable.id eq id }
+                    .single().toAnalysis()
+                if (analysis.status != "QUEUED" && analysis.status != "RUNNING") {
+                    return@transaction analysis
+                }
+
+                val now = Instant.now().atOffset(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS)
+                AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq id }) {
+                    it[status] = "CANCELLED"
+                    it[cancelRequestedAt] = now
+                    it[leaseToken] = null
+                    it[leaseUntil] = null
+                }
+                AnalysesTable.update({ AnalysesTable.id eq id }) {
+                    it[status] = "CANCELLED"
+                    it[expiresAt] = now.plusDays(7)
+                }
+                analysis.copy(status = "CANCELLED", expiresAt = now.plusDays(7).toInstant())
+            }
+        }
+
+    override suspend fun delete(ownerSessionId: UUID, id: UUID): Boolean =
+        withContext(Dispatchers.IO) {
+            transaction(db = database) {
+                if (!lockOwnedJob(ownerSessionId, id)) return@transaction false
+                AnalysesTable.deleteWhere { AnalysesTable.id eq id } == 1
+            }
+        }
+
+    override suspend fun purgeExpired() = withContext(Dispatchers.IO) {
+        transaction(db = database) {
+            val now = Instant.now().atOffset(ZoneOffset.UTC)
+            val expired = AnalysesTable.select(AnalysesTable.id)
+                .where { AnalysesTable.expiresAt lessEq now }
+                .orderBy(AnalysesTable.expiresAt)
+                .limit(100)
+                .map { it[AnalysesTable.id] }
+            if (expired.isNotEmpty()) {
+                val locked = AnalysisJobsTable.select(AnalysisJobsTable.analysisId)
+                    .where { AnalysisJobsTable.analysisId inList expired }
+                    .orderBy(AnalysisJobsTable.analysisId)
+                    .forUpdate(ForUpdateOption.PostgreSQL.ForUpdate(ForUpdateOption.PostgreSQL.MODE.SKIP_LOCKED))
+                    .map { it[AnalysisJobsTable.analysisId] }
+                if (locked.isNotEmpty()) {
+                    AnalysesTable.deleteWhere { AnalysesTable.id inList locked }
+                }
+            }
+        }
+        Unit
+    }
+
+    private fun lockOwnedJob(ownerSessionId: UUID, id: UUID): Boolean {
+        val owned = AnalysesTable.select(AnalysesTable.id).where {
+            (AnalysesTable.id eq id) and (AnalysesTable.ownerSessionId eq ownerSessionId)
+        }.any()
+        return owned && AnalysisJobsTable.select(AnalysisJobsTable.analysisId)
+            .where { AnalysisJobsTable.analysisId eq id }
+            .forUpdate().singleOrNull() != null
+    }
 }
 
 private fun ResultRow.toAnalysis() = Analysis(
@@ -245,5 +318,6 @@ private fun ResultRow.toAnalysis() = Analysis(
     createdAt = this[AnalysesTable.createdAt].toInstant(),
     stage = this[AnalysesTable.stage],
     progressPercent = this[AnalysesTable.progressPercent],
-    failureCode = this[AnalysesTable.failureCode]
+    failureCode = this[AnalysesTable.failureCode],
+    expiresAt = this[AnalysesTable.expiresAt]?.toInstant()
 )

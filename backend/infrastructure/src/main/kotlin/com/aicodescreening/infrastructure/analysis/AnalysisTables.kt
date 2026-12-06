@@ -13,6 +13,7 @@ internal object AnalysesTable : Table("analyses") {
     val settingsSnapshot = jsonb<String>("settings_snapshot", { it }, { it })
     val status = text("status")
     val createdAt = timestampWithTimeZone("created_at")
+    val expiresAt = timestampWithTimeZone("expires_at").nullable()
     val stage = text("stage").nullable()
     val progressPercent = integer("progress_percent").default(0)
     val failureCode = text("failure_code").nullable()

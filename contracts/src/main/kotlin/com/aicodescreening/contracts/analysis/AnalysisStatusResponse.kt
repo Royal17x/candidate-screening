@@ -11,5 +11,6 @@ data class AnalysisStatusResponse(
     val progressPercent: Int,
     val cancelRequested: Boolean,
     val warnings: List<String>,
-    val failureCode: String? = null
+    val failureCode: String? = null,
+    val expiresAt: String? = null
 )

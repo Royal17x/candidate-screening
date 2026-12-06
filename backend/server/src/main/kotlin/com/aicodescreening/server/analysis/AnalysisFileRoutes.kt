@@ -70,6 +70,7 @@ internal fun Route.analysisFileRoutes(readFile: ReadAnalysisFile) {
 private suspend fun ApplicationCall.respondFileError(error: AnalysisFileError) {
     val status = when (error) {
         AnalysisFileError.FILE_NOT_FOUND, AnalysisFileError.FILE_SOURCE_NOT_FOUND -> HttpStatusCode.NotFound
+        AnalysisFileError.ANALYSIS_EXPIRED -> HttpStatusCode.Gone
         else -> HttpStatusCode.UnprocessableEntity
     }
     val message = when (error) {
@@ -78,6 +79,7 @@ private suspend fun ApplicationCall.respondFileError(error: AnalysisFileError) {
         AnalysisFileError.FILE_TOO_LARGE -> "Размер файла превышает 256 КиБ."
         AnalysisFileError.FILE_NOT_TEXT -> "Файл не удалось прочитать как текст UTF-8."
         AnalysisFileError.FILE_NOT_SUPPORTED -> "Этот тип файла недоступен для просмотра."
+        AnalysisFileError.ANALYSIS_EXPIRED -> "Срок хранения анализа истёк."
     }
     respondAnalysisError(status, error.name, message)
 }

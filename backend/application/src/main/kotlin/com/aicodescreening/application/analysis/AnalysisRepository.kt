@@ -9,8 +9,12 @@ data class Analysis(
     val createdAt: Instant,
     val stage: String? = null,
     val progressPercent: Int = 0,
-    val failureCode: String? = null
-)
+    val failureCode: String? = null,
+    val expiresAt: Instant? = null
+) {
+    fun isExpired(now: Instant = Instant.now()): Boolean =
+        expiresAt?.let { !it.isAfter(now) } == true
+}
 
 data class NewAnalysis(
     val ownerSessionId: UUID,
@@ -58,4 +62,7 @@ interface AnalysisRepository {
     ): RepositoryTreePage?
 
     suspend fun findFile(ownerSessionId: UUID, id: UUID, fileId: UUID): SnapshotFile?
+    suspend fun cancel(ownerSessionId: UUID, id: UUID): Analysis?
+    suspend fun delete(ownerSessionId: UUID, id: UUID): Boolean
+    suspend fun purgeExpired()
 }

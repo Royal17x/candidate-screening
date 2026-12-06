@@ -59,6 +59,18 @@ fun main() {
                 analysisRepository = analyses,
                 readFile = ReadAnalysisFile(analyses, github)
             )
+            launch {
+                while (isActive) {
+                    try {
+                        analyses.purgeExpired()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        log.error("Ошибка очистки просроченных анализов", error)
+                    }
+                    delay(60_000)
+                }
+            }
             repeat(2) {
                 launch {
                     while (isActive) {

@@ -24,6 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 
 class PostgresAnalysisJobRepositoryTest {
@@ -128,6 +129,19 @@ class PostgresAnalysisJobRepositoryTest {
                 assertEquals(AnalysisFileError.FILE_TOO_LARGE, assertFailsWith<AnalysisFileException> {
                     oversized.execute(ownerId, created.analysis.id, fileId, 1, 1)
                 }.error)
+
+                val next = assertIs<CreateAnalysisResult.Accepted>(
+                    analyses.create(NewAnalysis(ownerId, UUID.randomUUID(), winner.repositoryUrl, "PUBLIC", "{}"))
+                ).analysis
+                val running = assertNotNull(jobs.claimNext())
+                assertNull(analyses.cancel(UUID.randomUUID(), next.id))
+                val cancelled = assertNotNull(analyses.cancel(ownerId, next.id))
+                assertEquals("CANCELLED", cancelled.status)
+                assertNotNull(cancelled.expiresAt)
+                assertEquals(cancelled, analyses.cancel(ownerId, next.id))
+                assertEquals(false, jobs.publishTree(running, RepositoryTree(listOf(entry), false)))
+                assertEquals(true, analyses.delete(ownerId, next.id))
+                assertNull(analyses.findByOwnerAndId(ownerId, next.id))
             }
         }
     }

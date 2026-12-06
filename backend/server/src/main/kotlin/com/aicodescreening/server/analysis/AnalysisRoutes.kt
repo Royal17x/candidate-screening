@@ -25,6 +25,7 @@ import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import java.util.UUID
 import kotlinx.serialization.json.Json
@@ -142,34 +143,28 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                 return@get
             }
 
-            call.respond(
-                AnalysisStatusResponse(
-                    analysisId = analysis.id.toString(),
-                    status = AnalysisStatus.valueOf(analysis.status),
-                    createdAt = analysis.createdAt.toString(),
-                    stage = analysis.stage,
-                    progressPercent = analysis.progressPercent,
-                    cancelRequested = false,
-                    warnings = if (analysis.status == "PARTIAL") {
-                        listOf("Дерево репозитория готово. Отчёт пока недоступен.")
-                    } else {
-                        emptyList()
-                    },
-                    failureCode = analysis.failureCode
-                )
-            )
+            if (analysis.isExpired()) {
+                call.respondExpiredAnalysis()
+                return@get
+            }
+            call.respond(analysis.toStatusResponse())
         }
 
         get("/v1/analyses/{id}/tree") {
             val id = parseAnalysisId(call.parameters["id"])
             val owner = call.ownerSessionId()
 
-            if (id == null || repository.findByOwnerAndId(owner, id) == null) {
+            val analysis = id?.let { repository.findByOwnerAndId(owner, it) }
+            if (id == null || analysis == null) {
                 call.respondAnalysisError(
                     HttpStatusCode.NotFound,
                     "ANALYSIS_NOT_FOUND",
                     "Анализ не найден."
                 )
+                return@get
+            }
+            if (analysis.isExpired()) {
+                call.respondExpiredAnalysis()
                 return@get
             }
 
@@ -214,11 +209,53 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                 )
             )
         }
+        post("/v1/analyses/{id}/cancel") {
+            val analysis = parseAnalysisId(call.parameters["id"])
+                ?.let { repository.cancel(call.ownerSessionId(), it) }
+            when {
+                analysis == null -> call.respondAnalysisNotFound()
+                analysis.isExpired() -> call.respondExpiredAnalysis()
+                else -> call.respond(analysis.toStatusResponse())
+            }
+        }
+
+        delete("/v1/analyses/{id}") {
+            val id = parseAnalysisId(call.parameters["id"])
+            if (id == null || !repository.delete(call.ownerSessionId(), id)) {
+                call.respondAnalysisNotFound()
+            } else {
+                call.respond(HttpStatusCode.NoContent)
+            }
+        }
+
         if (readFile != null) {
             analysisFileRoutes(readFile)
         }
     }
 }
+
+private fun com.aicodescreening.application.analysis.Analysis.toStatusResponse() =
+    AnalysisStatusResponse(
+        analysisId = id.toString(),
+        status = AnalysisStatus.valueOf(status),
+        createdAt = createdAt.toString(),
+        stage = stage,
+        progressPercent = progressPercent,
+        cancelRequested = false,
+        warnings = if (status == "PARTIAL") {
+            listOf("Дерево репозитория готово. Отчёт пока недоступен.")
+        } else {
+            emptyList()
+        },
+        failureCode = failureCode,
+        expiresAt = expiresAt?.toString()
+    )
+
+internal suspend fun ApplicationCall.respondAnalysisNotFound() =
+    respondAnalysisError(HttpStatusCode.NotFound, "ANALYSIS_NOT_FOUND", "Анализ не найден.")
+
+internal suspend fun ApplicationCall.respondExpiredAnalysis() =
+    respondAnalysisError(HttpStatusCode.Gone, "ANALYSIS_EXPIRED", "Срок хранения анализа истёк.")
 
 internal fun ApplicationCall.ownerSessionId(): UUID =
     UUID.fromString(checkNotNull(principal<UserIdPrincipal>()).name)
