@@ -8,6 +8,9 @@ import com.aicodescreening.infrastructure.session.PostgresSessionRepository
 import org.jetbrains.exposed.v1.jdbc.Database
 import com.aicodescreening.application.session.ActiveSessionRepository
 import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.analysis.AiAnalysisGateway
+import com.aicodescreening.infrastructure.ai.OpenAiAnalysisGateway
+import com.aicodescreening.infrastructure.ai.PostgresAiBudget
 import com.aicodescreening.infrastructure.analysis.PostgresAnalysisRepository
 import com.aicodescreening.application.analysis.AnalysisJobRepository
 import com.aicodescreening.infrastructure.analysis.PostgresAnalysisJobRepository
@@ -54,6 +57,13 @@ class DatabaseConnection(
 
     fun analysisJobRepository(): AnalysisJobRepository {
         return PostgresAnalysisJobRepository(database)
+    }
+
+    fun aiAnalysisGateway(environment: Map<String, String> = System.getenv()): AiAnalysisGateway? {
+        val key = environment["OPENAI_API_KEY"]?.takeIf { it.isNotBlank() } ?: return null
+        val model = environment["OPENAI_MODEL"]?.takeIf { it.isNotBlank() } ?: return null
+        val budget = environment["AI_DAILY_TOKEN_BUDGET"]?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return OpenAiAnalysisGateway(key, model, PostgresAiBudget(pool, budget))
     }
 
     override fun close() {

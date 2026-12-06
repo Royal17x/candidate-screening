@@ -2,7 +2,10 @@ package com.aicodescreening.application.analysis
 
 import kotlinx.serialization.json.Json
 
-class RepositoryReportBuilder(private val blobs: RepositoryBlobSource) {
+class RepositoryReportBuilder(
+    private val blobs: RepositoryBlobSource,
+    private val ai: AiAnalysisGateway? = null
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun build(
@@ -36,14 +39,8 @@ class RepositoryReportBuilder(private val blobs: RepositoryBlobSource) {
         }
         val technologies = if (options.analyzeTechnologies) detectTechnologies(sources) else emptyList()
         val places = if (options.analyzeKeyPlaces) keyPlaces(sources, settings.roleProfile) else emptyList()
-        val questions = places.map { question(it, settings.level) }
+        val questions = enrich(places.map { question(it, settings.level) }, settings, warnings)
         val signals = if (options.analyzeAiSignals) repeatedComments(sources) else emptyList()
-        val aiState = if (settings.aiConsent.granted) {
-            warnings += "Дополнение отчёта через AI пока недоступно."
-            "UNAVAILABLE"
-        } else {
-            "DISABLED"
-        }
         val files = tree.entries.count { it.kind == "blob" }
         val summary = buildString {
             append("В снимке найдено файлов: $files. Изучено текстовых файлов: ${sources.size}.")
@@ -60,18 +57,60 @@ class RepositoryReportBuilder(private val blobs: RepositoryBlobSource) {
             inspectedFileCount = sources.size,
             technologies = technologies,
             keyPlaces = places,
-            questions = questions,
+            questions = questions.items,
             aiSignals = signals,
             components = mapOf(
                 "structure" to component(options.analyzeStructure, tree.truncated, tree.entries.isNotEmpty()),
                 "technologies" to component(options.analyzeTechnologies, incomplete, technologies.isNotEmpty()),
                 "keyPlaces" to component(options.analyzeKeyPlaces, incomplete, places.isNotEmpty()),
-                "questions" to component(options.analyzeKeyPlaces, incomplete, questions.isNotEmpty()),
+                "questions" to component(options.analyzeKeyPlaces, incomplete, questions.items.isNotEmpty()),
                 "aiSignals" to component(options.analyzeAiSignals, incomplete, signals.isNotEmpty()),
-                "aiEnrichment" to aiState
+                "aiEnrichment" to questions.state
             ),
             warnings = warnings
         )
+    }
+
+    private data class Questions(val items: List<InterviewQuestion>, val state: String)
+
+    private suspend fun enrich(
+        questions: List<InterviewQuestion>,
+        settings: ReportSettings,
+        warnings: MutableList<String>
+    ): Questions {
+        if (!settings.aiConsent.granted || settings.aiConsent.noticeVersion != "1") {
+            return Questions(questions, "DISABLED")
+        }
+        if (questions.isEmpty()) return Questions(questions, "EMPTY")
+        if (ai == null) {
+            warnings += "AI_NOT_CONFIGURED: вопросы подготовлены по правилам анализа."
+            return Questions(questions, "UNAVAILABLE")
+        }
+        val topics = questions.take(6).mapIndexed { index, question -> AiQuestionTopic(index + 1, question.topic) }
+        for (attempt in 1..2) {
+            try {
+                val drafts = ai.questions(topics, settings.level).sortedBy { it.number }
+                if (drafts.map { it.number } != topics.map { it.number } ||
+                    drafts.any { it.text.length !in 10..500 || it.text.any(Char::isISOControl) } ||
+                    drafts.map { it.text.trim().lowercase() }.distinct().size != drafts.size
+                ) {
+                    throw AiAnalysisException("AI_INVALID_RESPONSE")
+                }
+                val byNumber = drafts.associateBy { it.number }
+                return Questions(
+                    questions.mapIndexed { index, question ->
+                        val draft = byNumber[index + 1] ?: return@mapIndexed question
+                        question.copy(text = "${question.evidence.path}:${question.evidence.fromLine}. ${draft.text.trim()}")
+                    },
+                    "READY"
+                )
+            } catch (error: AiAnalysisException) {
+                if (error.code == "AI_INVALID_RESPONSE" && attempt == 1) continue
+                warnings += "${error.code}: вопросы подготовлены по правилам анализа."
+                return Questions(questions, "UNAVAILABLE")
+            }
+        }
+        error("Исчерпан цикл попыток AI")
     }
 
     private fun component(enabled: Boolean, incomplete: Boolean, hasResults: Boolean): String =

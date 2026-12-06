@@ -2,6 +2,8 @@ package com.aicodescreening.infrastructure.analysis
 
 import com.aicodescreening.application.analysis.AnalysisFileError
 import com.aicodescreening.application.analysis.AnalysisFileException
+import com.aicodescreening.application.analysis.AiAnalysisException
+import com.aicodescreening.application.analysis.AiQuestionDraft
 import com.aicodescreening.application.analysis.CreateAnalysisResult
 import com.aicodescreening.application.analysis.MAX_TEXT_FILE_BYTES
 import com.aicodescreening.application.analysis.NewAnalysis
@@ -95,15 +97,28 @@ class PostgresAnalysisJobRepositoryTest {
                 val revision = RepositoryRevision("main", "a".repeat(40), "b".repeat(40))
                 val entry = RepositoryTreeEntry("index.html", "blob", "100644", "c".repeat(40), 12, UUID.randomUUID())
                 val tree = RepositoryTree(listOf(entry), false)
-                val report = RepositoryReportBuilder { _, _ ->
+                val report = RepositoryReportBuilder(blobs = { _, _ ->
                     "<!doctype html>\n<html>\n</html>".encodeToByteArray()
-                }.build(winner, revision, tree)
+                }).build(winner, revision, tree)
                 assertEquals(true, jobs.saveRevision(winner, revision))
                 assertEquals(true, jobs.publishTree(winner, tree, report))
                 assertEquals(report, analyses.findReport(ownerId, created.analysis.id))
                 assertNull(analyses.findReport(UUID.randomUUID(), created.analysis.id))
                 assertEquals("HTML", report.technologies.single().name)
                 assertEquals(2, report.questions.single().evidence.fromLine)
+                val withConsent = winner.copy(settingsJson = """{"aiConsent":{"granted":true,"noticeVersion":"1"}}""")
+                val enriched = RepositoryReportBuilder(
+                    blobs = { _, _ -> "<html>".encodeToByteArray() },
+                    ai = { topics, _ -> topics.map { AiQuestionDraft(it.number, "Что определяет структуру интерфейса?") } }
+                ).build(withConsent, revision, tree)
+                assertEquals("READY", enriched.components["aiEnrichment"])
+                assertEquals(entry.fileId.toString(), enriched.questions.single().evidence.fileId)
+                val fallback = RepositoryReportBuilder(
+                    blobs = { _, _ -> "<html>".encodeToByteArray() },
+                    ai = { _, _ -> throw AiAnalysisException("AI_BUDGET_EXCEEDED") }
+                ).build(withConsent, revision, tree)
+                assertEquals("UNAVAILABLE", fallback.components["aiEnrichment"])
+                assertEquals(1, fallback.questions.size)
 
                 val first = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
                 val second = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))

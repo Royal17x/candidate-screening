@@ -50,7 +50,10 @@ fun main() {
         val authenticateSession = AuthenticateSession(database.activeSessionRepository(), tokens)
         val github = GitHubRepositoryClient()
         val analyses = database.analysisRepository()
-        val worker = AnalysisWorker(database.analysisJobRepository(), github, RepositoryReportBuilder(github))
+        val worker = AnalysisWorker(
+            database.analysisJobRepository(), github,
+            RepositoryReportBuilder(github, database.aiAnalysisGateway())
+        )
 
         embeddedServer(Netty, host = config.host, port = config.port) {
             configureSessionAuthentication(authenticateSession)
