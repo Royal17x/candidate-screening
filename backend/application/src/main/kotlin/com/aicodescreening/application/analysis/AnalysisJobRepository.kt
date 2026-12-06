@@ -19,7 +19,7 @@ interface AnalysisJobRepository {
     suspend fun publishTree(
         job: ClaimedAnalysisJob,
         tree: RepositoryTree,
-        report: AnalysisReport? = null
+        report: BuiltAnalysisReport? = null
     ): Boolean
     suspend fun markReportStarted(job: ClaimedAnalysisJob): Boolean
     suspend fun fail(job: ClaimedAnalysisJob, code: String): Boolean

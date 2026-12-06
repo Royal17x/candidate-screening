@@ -79,7 +79,7 @@ fun main() {
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        log.error("Ошибка очистки просроченных анализов", error)
+                        log.error("Ошибка очистки просроченных анализов: {}", error.javaClass.simpleName)
                     }
                     delay(60_000)
                 }
@@ -94,7 +94,7 @@ fun main() {
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            log.error("Ошибка фоновой обработки анализа", error)
+                            log.error("Ошибка фоновой обработки анализа: {}", error.javaClass.simpleName)
                             delay(1_000)
                         }
                     }
@@ -126,6 +126,16 @@ fun Application.module(
     }
 
     install(StatusPages) {
+        exception<Exception> { call, error ->
+            if (error is CancellationException) throw error
+            val requestId = UUID.randomUUID().toString()
+            call.application.log.error("Ошибка HTTP-запроса {}: {}", requestId, error.javaClass.simpleName)
+            call.respond(
+                HttpStatusCode.InternalServerError,
+                ApiError("INTERNAL_ERROR", "Не удалось обработать запрос.", true, requestId, emptyList())
+            )
+        }
+
         status(HttpStatusCode.Unauthorized) { call, status ->
             call.respond(
                 status,

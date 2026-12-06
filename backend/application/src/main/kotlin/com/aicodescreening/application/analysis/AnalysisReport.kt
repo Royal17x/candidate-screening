@@ -1,6 +1,11 @@
 package com.aicodescreening.application.analysis
 
 import kotlinx.serialization.Serializable
+import java.util.UUID
+
+class InspectedFile(val fileId: UUID, val bytes: ByteArray)
+
+data class BuiltAnalysisReport(val report: AnalysisReport, val sources: List<InspectedFile>)
 
 @Serializable
 data class AnalysisReport(
@@ -40,7 +45,8 @@ data class KeyPlace(
     val ruleId: String,
     val relevanceScore: Int,
     val complexity: String,
-    val evidence: SourceEvidence
+    val evidence: SourceEvidence,
+    val relatedKeyPlaceIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -49,7 +55,8 @@ data class InterviewQuestion(
     val text: String,
     val topic: String,
     val keyPlaceId: String,
-    val evidence: SourceEvidence
+    val evidence: SourceEvidence,
+    val sourceType: String = "CODE"
 )
 
 @Serializable

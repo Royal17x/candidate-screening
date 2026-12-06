@@ -50,7 +50,9 @@ class ReadAnalysisFile(
         val file = analyses.findFile(ownerSessionId, analysisId, fileId)
             ?: throw AnalysisFileException(AnalysisFileError.FILE_NOT_FOUND)
 
-        if (file.kind != "blob" || (file.mode != "100644" && file.mode != "100755")) {
+        if (file.kind != "blob" || (file.mode != "100644" && file.mode != "100755") ||
+            isExcludedRepositoryPath(file.path)
+        ) {
             throw AnalysisFileException(AnalysisFileError.FILE_NOT_SUPPORTED)
         }
         if (file.sizeBytes != null && file.sizeBytes > MAX_TEXT_FILE_BYTES) {
@@ -61,7 +63,7 @@ class ReadAnalysisFile(
             sources?.resolve(ownerSessionId, file.githubConnectionId)
                 ?: throw AnalysisFileException(AnalysisFileError.GITHUB_ACCESS_REVOKED)
         }
-        val bytes = reader.fetchBlob(file.repositoryUrl, file.objectSha)
+        val bytes = file.cachedContent ?: reader.fetchBlob(file.repositoryUrl, file.objectSha)
         val text = decodeSnapshotText(bytes)
 
         val lines = if (text.isEmpty()) {

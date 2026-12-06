@@ -52,7 +52,8 @@ data class SnapshotFile(
     val mode: String,
     val kind: String,
     val sizeBytes: Long?,
-    val githubConnectionId: UUID? = null
+    val githubConnectionId: UUID? = null,
+    val cachedContent: ByteArray? = null
 )
 
 interface AnalysisRepository {

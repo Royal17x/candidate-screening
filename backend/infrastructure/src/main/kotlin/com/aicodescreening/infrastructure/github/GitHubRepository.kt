@@ -17,6 +17,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -149,11 +150,12 @@ class GitHubRepositoryClient private constructor(
                             403 -> {
                                 val limited = response.headers().firstValue("Retry-After").isPresent ||
                                     response.headers().firstValue("X-RateLimit-Remaining").orElse("") == "0"
-                                throw RepositoryFetchException(
-                                    if (accessToken != null && !limited) "GITHUB_ACCESS_REVOKED" else "GITHUB_ACCESS_LIMITED"
-                                )
+                                if (accessToken != null && !limited) {
+                                    throw RepositoryFetchException("GITHUB_ACCESS_REVOKED")
+                                }
+                                throw rateLimited(response)
                             }
-                            429 -> throw RepositoryFetchException("GITHUB_ACCESS_LIMITED")
+                            429 -> throw rateLimited(response)
                             else -> throw RepositoryFetchException("GITHUB_UNAVAILABLE")
                         }
 
@@ -176,6 +178,14 @@ class GitHubRepositoryClient private constructor(
     private fun JsonObject.text(name: String): String =
         (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: invalidResponse()
+
+    private fun rateLimited(response: HttpResponse<*>): RepositoryFetchException {
+        val headers = response.headers()
+        val seconds = headers.firstValue("Retry-After").orElse("").toLongOrNull()
+            ?: headers.firstValue("X-RateLimit-Reset").orElse("").toLongOrNull()
+                ?.let { it - Instant.now().epochSecond }
+        return RepositoryFetchException("GITHUB_ACCESS_LIMITED", seconds?.coerceIn(0, 3600)?.times(1000))
+    }
 
     private fun invalidResponse(): Nothing =
         throw RepositoryFetchException("GITHUB_INVALID_RESPONSE")

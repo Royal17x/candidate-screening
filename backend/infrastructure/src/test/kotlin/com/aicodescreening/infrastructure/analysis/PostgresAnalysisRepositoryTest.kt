@@ -15,6 +15,7 @@ import com.aicodescreening.application.analysis.RepositoryTreeEntry
 import com.aicodescreening.domain.session.Session
 import com.aicodescreening.infrastructure.database.DatabaseConfig
 import com.aicodescreening.infrastructure.database.DatabaseConnection
+import java.sql.DriverManager
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -96,41 +97,44 @@ class PostgresAnalysisJobRepositoryTest {
 
                 val revision = RepositoryRevision("main", "a".repeat(40), "b".repeat(40))
                 val entry = RepositoryTreeEntry("index.html", "blob", "100644", "c".repeat(40), 12, UUID.randomUUID())
-                val tree = RepositoryTree(listOf(entry), false)
+                val extra = RepositoryTreeEntry("excerpt.txt", "blob", "100644", "d".repeat(40), 12, UUID.randomUUID())
+                val tree = RepositoryTree(listOf(entry, extra), false)
                 val report = RepositoryReportBuilder(blobs = { _, _ ->
                     "<!doctype html>\n<html>\n</html>".encodeToByteArray()
                 }).build(winner, revision, tree)
                 assertEquals(true, jobs.saveRevision(winner, revision))
                 assertEquals(true, jobs.publishTree(winner, tree, report))
-                assertEquals(report, analyses.findReport(ownerId, created.analysis.id))
+                assertEquals(report.report, analyses.findReport(ownerId, created.analysis.id))
                 assertNull(analyses.findReport(UUID.randomUUID(), created.analysis.id))
-                assertEquals("HTML", report.technologies.single().name)
-                assertEquals(2, report.questions.single().evidence.fromLine)
+                assertEquals("HTML", report.report.technologies.single().name)
+                assertEquals(2, report.report.questions.single().evidence.fromLine)
                 val withConsent = winner.copy(settingsJson = """{"aiConsent":{"granted":true,"noticeVersion":"1"}}""")
                 val enriched = RepositoryReportBuilder(
                     blobs = { _, _ -> "<html>".encodeToByteArray() },
                     ai = { topics, _ -> topics.map { AiQuestionDraft(it.number, "Что определяет структуру интерфейса?") } }
-                ).build(withConsent, revision, tree)
+                ).build(withConsent, revision, tree).report
                 assertEquals("READY", enriched.components["aiEnrichment"])
                 assertEquals(entry.fileId.toString(), enriched.questions.single().evidence.fileId)
                 val fallback = RepositoryReportBuilder(
                     blobs = { _, _ -> "<html>".encodeToByteArray() },
                     ai = { _, _ -> throw AiAnalysisException("AI_BUDGET_EXCEEDED") }
-                ).build(withConsent, revision, tree)
+                ).build(withConsent, revision, tree).report
                 assertEquals("UNAVAILABLE", fallback.components["aiEnrichment"])
                 assertEquals(1, fallback.questions.size)
 
-                val first = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
-                val second = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 1))
+                val first = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 2))
+                val second = assertNotNull(analyses.findTree(ownerId, created.analysis.id, null, 2))
                 assertEquals(revision.commitSha, first.commitSha)
-                val fileId = assertNotNull(first.entries.single().fileId)
-                assertEquals(fileId, second.entries.single().fileId)
+                val fileId = assertNotNull(first.entries.single { it.path == extra.path }.fileId)
+                assertEquals(fileId, second.entries.single { it.path == extra.path }.fileId)
+                val cached = ReadAnalysisFile(analyses) { _, _ -> error("Ожидался файл из снимка") }
+                assertEquals(listOf("<html>"), cached.execute(ownerId, created.analysis.id, assertNotNull(entry.fileId), 2, 1).lines)
 
                 var blobReads = 0
                 val reader = ReadAnalysisFile(analyses) { url, sha ->
                     blobReads++
                     assertEquals(winner.repositoryUrl, url)
-                    assertEquals(entry.objectSha, sha)
+                    assertEquals(extra.objectSha, sha)
                     "one\r\ntwo\r\nthree\r\n".encodeToByteArray()
                 }
                 val foreign = assertFailsWith<AnalysisFileException> {
@@ -166,6 +170,24 @@ class PostgresAnalysisJobRepositoryTest {
                 assertEquals(false, jobs.publishTree(running, RepositoryTree(listOf(entry), false)))
                 assertEquals(true, analyses.delete(ownerId, next.id))
                 assertNull(analyses.findByOwnerAndId(ownerId, next.id))
+
+                DriverManager.getConnection(config.jdbcUrl, config.user, config.password).use { connection ->
+                    connection.prepareStatement("UPDATE analyses SET expires_at = now() WHERE id = ?").use { statement ->
+                        statement.setObject(1, created.analysis.id)
+                        assertEquals(1, statement.executeUpdate())
+                    }
+                }
+                assertNull(analyses.findReport(ownerId, created.analysis.id))
+                analyses.purgeExpired()
+                assertNull(analyses.findByOwnerAndId(ownerId, created.analysis.id))
+                DriverManager.getConnection(config.jdbcUrl, config.user, config.password).use { connection ->
+                    connection.createStatement().use { statement ->
+                        statement.executeQuery("SELECT count(*) FROM source_files").use { rows ->
+                            rows.next()
+                            assertEquals(0, rows.getInt(1))
+                        }
+                    }
+                }
             }
         }
     }

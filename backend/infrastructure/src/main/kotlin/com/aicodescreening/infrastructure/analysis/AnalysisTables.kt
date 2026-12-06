@@ -56,3 +56,8 @@ internal object AnalysisReportsTable : Table("analysis_reports") {
     val analysisId = javaUUID("analysis_id")
     val payload = jsonb<String>("payload", { it }, { it })
 }
+
+internal object SourceFilesTable : Table("source_files") {
+    val fileId = javaUUID("file_id")
+    val content = binary("content")
+}

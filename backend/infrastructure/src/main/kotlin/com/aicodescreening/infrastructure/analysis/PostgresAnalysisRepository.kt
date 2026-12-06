@@ -253,7 +253,10 @@ internal class PostgresAnalysisRepository(
                 mode = entry[RepositoryTreeEntriesTable.mode],
                 kind = entry[RepositoryTreeEntriesTable.kind],
                 sizeBytes = entry[RepositoryTreeEntriesTable.sizeBytes],
-                githubConnectionId = analysis[AnalysesTable.githubConnectionId]
+                githubConnectionId = analysis[AnalysesTable.githubConnectionId],
+                cachedContent = SourceFilesTable.select(SourceFilesTable.content)
+                    .where { SourceFilesTable.fileId eq fileId }
+                    .singleOrNull()?.get(SourceFilesTable.content)
             )
         }
     }

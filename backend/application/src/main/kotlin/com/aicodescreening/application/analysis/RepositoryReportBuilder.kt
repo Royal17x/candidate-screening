@@ -1,6 +1,7 @@
 package com.aicodescreening.application.analysis
 
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.withTimeoutOrNull
 
 class RepositoryReportBuilder(
     private val blobs: RepositoryBlobSource,
@@ -13,7 +14,7 @@ class RepositoryReportBuilder(
         revision: RepositoryRevision,
         tree: RepositoryTree,
         blobSource: RepositoryBlobSource = blobs
-    ): AnalysisReport {
+    ): BuiltAnalysisReport {
         val settings = json.decodeFromString<ReportSettings>(job.settingsJson)
         val options = settings.options
         val warnings = mutableListOf<String>()
@@ -24,23 +25,37 @@ class RepositoryReportBuilder(
         } else {
             emptyList()
         }
-        val sources = candidates.take(16).mapNotNull { entry ->
-            try {
-                val bytes = blobSource.fetchBlob(job.repositoryUrl, entry.objectSha)
-                IndexedSource(entry, decodeSnapshotText(bytes).lines())
-            } catch (_: AnalysisFileException) {
-                null
-            } catch (error: RepositoryFetchException) {
-                if (error.code == "GITHUB_ACCESS_REVOKED") throw error
-                null
+        val sources = mutableListOf<IndexedSource>()
+        val inspected = mutableListOf<InspectedFile>()
+        withTimeoutOrNull(180_000) {
+            for (entry in candidates.take(16)) {
+                try {
+                    val bytes = blobSource.fetchBlob(job.repositoryUrl, entry.objectSha)
+                    sources += IndexedSource(entry, decodeSnapshotText(bytes).lines())
+                    inspected += InspectedFile(checkNotNull(entry.fileId), bytes)
+                } catch (_: AnalysisFileException) {
+                    continue
+                } catch (error: RepositoryFetchException) {
+                    if (error.code == "GITHUB_ACCESS_REVOKED") throw error
+                    if (error.code == "GITHUB_ACCESS_LIMITED") break
+                }
             }
         }
         val incomplete = sources.size < candidates.size
         if (incomplete) {
             warnings += "Прочитано ${sources.size} из ${candidates.size} подходящих файлов."
+        } else if (candidates.isEmpty() && tree.entries.isNotEmpty() &&
+            (options.analyzeTechnologies || options.analyzeKeyPlaces || options.analyzeAiSignals)
+        ) {
+            warnings += "В снимке нет поддерживаемых файлов для выбранных факторов."
         }
         val technologies = if (options.analyzeTechnologies) detectTechnologies(sources) else emptyList()
-        val places = if (options.analyzeKeyPlaces) keyPlaces(sources, settings.roleProfile) else emptyList()
+        val ranked = if (options.analyzeKeyPlaces) keyPlaces(sources, settings.roleProfile) else emptyList()
+        val places = ranked.map { place ->
+            place.copy(relatedKeyPlaceIds = ranked.asSequence()
+                .filter { it.id != place.id && it.topic == place.topic }
+                .take(3).map { it.id }.toList())
+        }
         val questions = enrich(places.map { question(it, settings.level) }, settings, warnings)
         val signals = if (options.analyzeAiSignals) repeatedComments(sources) else emptyList()
         val files = tree.entries.count { it.kind == "blob" }
@@ -50,7 +65,7 @@ class RepositoryReportBuilder(
                 append(" Обнаружены технологии: ${technologies.joinToString { it.name }}.")
             }
         }
-        return AnalysisReport(
+        val report = AnalysisReport(
             commitSha = revision.commitSha,
             branch = revision.branch,
             rubricVersion = "1",
@@ -71,6 +86,7 @@ class RepositoryReportBuilder(
             ),
             warnings = warnings
         )
+        return BuiltAnalysisReport(report, inspected)
     }
 
     private data class Questions(val items: List<InterviewQuestion>, val state: String)
@@ -129,13 +145,10 @@ class RepositoryReportBuilder(
             entry.sizeBytes == null || entry.sizeBytes > MAX_TEXT_FILE_BYTES
         ) return false
         val path = entry.path.lowercase()
-        val segments = path.split('/')
-        if (segments.any { it in excludedDirectories || it.isEmpty() || it == "." || it == ".." }) return false
-        val name = segments.last()
+        if (isExcludedRepositoryPath(path)) return false
+        val name = path.substringAfterLast('/')
         if (name.startsWith("readme")) return readme
-        if (name.startsWith('.') || name.contains(".min.") || name.contains(".generated.") ||
-            name.endsWith(".lock") || name in excludedFiles
-        ) return false
+        if (name.startsWith('.')) return false
         return isManifest(path) || name.substringAfterLast('.', "") in sourceExtensions
     }
 
@@ -213,7 +226,12 @@ class RepositoryReportBuilder(
         }
         return InterviewQuestion(
             "${place.id}:question", "$context. $topicQuestion$followUp",
-            place.topic, place.id, place.evidence
+            place.topic, place.id, place.evidence,
+            when {
+                isManifest(place.evidence.path) -> "MANIFEST"
+                place.evidence.path.substringAfterLast('/').startsWith("readme", ignoreCase = true) -> "README"
+                else -> "CODE"
+            }
         )
     }
 
@@ -244,8 +262,6 @@ class RepositoryReportBuilder(
     private data class PlaceRule(val id: String, val topic: String, val title: String, val pattern: Regex)
 
     private companion object {
-        val excludedDirectories = setOf(".git", ".gradle", "node_modules", "build", "dist", "coverage", "vendor", "generated")
-        val excludedFiles = setOf("package-lock.json", "pnpm-lock.yaml", "gradlew", "gradlew.bat", "local.properties", "google-services.json")
         val manifests = setOf("package.json", "build.gradle", "build.gradle.kts", "libs.versions.toml", "pom.xml", "cargo.toml", "go.mod", "pyproject.toml", "requirements.txt")
         val sourceExtensions = setOf("kt", "kts", "java", "js", "ts", "jsx", "tsx", "html", "css", "py", "go", "rs", "sql", "vue")
         val technologyRules = listOf(

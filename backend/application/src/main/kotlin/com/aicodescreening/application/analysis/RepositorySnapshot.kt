@@ -27,4 +27,7 @@ interface RepositorySnapshotSource {
     suspend fun fetchTree(repositoryUrl: String, treeSha: String): RepositoryTree
 }
 
-class RepositoryFetchException(val code: String) : RuntimeException(code)
+class RepositoryFetchException(
+    val code: String,
+    val retryAfterMillis: Long? = null
+) : RuntimeException(code)

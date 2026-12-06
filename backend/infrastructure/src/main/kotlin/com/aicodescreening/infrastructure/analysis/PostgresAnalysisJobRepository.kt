@@ -1,7 +1,7 @@
 package com.aicodescreening.infrastructure.analysis
 
 import com.aicodescreening.application.analysis.AnalysisJobRepository
-import com.aicodescreening.application.analysis.AnalysisReport
+import com.aicodescreening.application.analysis.BuiltAnalysisReport
 import com.aicodescreening.application.analysis.ClaimedAnalysisJob
 import com.aicodescreening.application.analysis.RepositoryRevision
 import com.aicodescreening.application.analysis.RepositoryTree
@@ -134,7 +134,7 @@ internal class PostgresAnalysisJobRepository(
     override suspend fun publishTree(
         job: ClaimedAnalysisJob,
         tree: RepositoryTree,
-        report: AnalysisReport?
+        report: BuiltAnalysisReport?
     ): Boolean = withLease(job) {
         if (job.githubConnectionId != null && !githubConnectionActive(job.ownerSessionId, job.githubConnectionId, lock = true)) {
             closeAsFailed(job.analysisId, "GITHUB_ACCESS_REVOKED")
@@ -152,14 +152,20 @@ internal class PostgresAnalysisJobRepository(
             }
         }
         if (report != null) {
+            if (report.sources.isNotEmpty()) {
+                SourceFilesTable.batchInsert(report.sources) { source ->
+                    this[SourceFilesTable.fileId] = source.fileId
+                    this[SourceFilesTable.content] = source.bytes
+                }
+            }
             AnalysisReportsTable.insert {
                 it[analysisId] = job.analysisId
-                it[payload] = Json.encodeToString(report)
+                it[payload] = Json.encodeToString(report.report)
             }
         }
 
         AnalysesTable.update({ AnalysesTable.id eq job.analysisId }) {
-            it[status] = if (report == null || report.isPartial) "PARTIAL" else "COMPLETED"
+            it[status] = if (report == null || report.report.isPartial) "PARTIAL" else "COMPLETED"
             it[stage] = if (report == null) "STRUCTURE" else "PUBLISHING"
             it[progressPercent] = if (report == null) 25 else 100
             it[treeReady] = true
