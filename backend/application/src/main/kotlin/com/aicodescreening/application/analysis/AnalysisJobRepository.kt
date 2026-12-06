@@ -7,7 +7,9 @@ data class ClaimedAnalysisJob(
     val leaseToken: UUID,
     val repositoryUrl: String,
     val revision: RepositoryRevision?,
-    val settingsJson: String
+    val settingsJson: String,
+    val ownerSessionId: UUID,
+    val githubConnectionId: UUID?
 )
 
 interface AnalysisJobRepository {

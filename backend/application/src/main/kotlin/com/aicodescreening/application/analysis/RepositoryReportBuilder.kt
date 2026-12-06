@@ -11,7 +11,8 @@ class RepositoryReportBuilder(
     suspend fun build(
         job: ClaimedAnalysisJob,
         revision: RepositoryRevision,
-        tree: RepositoryTree
+        tree: RepositoryTree,
+        blobSource: RepositoryBlobSource = blobs
     ): AnalysisReport {
         val settings = json.decodeFromString<ReportSettings>(job.settingsJson)
         val options = settings.options
@@ -25,11 +26,12 @@ class RepositoryReportBuilder(
         }
         val sources = candidates.take(16).mapNotNull { entry ->
             try {
-                val bytes = blobs.fetchBlob(job.repositoryUrl, entry.objectSha)
+                val bytes = blobSource.fetchBlob(job.repositoryUrl, entry.objectSha)
                 IndexedSource(entry, decodeSnapshotText(bytes).lines())
             } catch (_: AnalysisFileException) {
                 null
-            } catch (_: RepositoryFetchException) {
+            } catch (error: RepositoryFetchException) {
+                if (error.code == "GITHUB_ACCESS_REVOKED") throw error
                 null
             }
         }

@@ -49,6 +49,7 @@ internal fun Route.analysisFileRoutes(readFile: ReadAnalysisFile) {
             call.respondFileError(error.error)
         } catch (error: RepositoryFetchException) {
             when (error.code) {
+                "GITHUB_ACCESS_REVOKED" -> call.respondGitHubAccessRevoked()
                 "GITHUB_UNAVAILABLE", "GITHUB_TIMEOUT", "GITHUB_ACCESS_LIMITED" ->
                     call.respondAnalysisError(
                         HttpStatusCode.ServiceUnavailable,
@@ -71,6 +72,7 @@ private suspend fun ApplicationCall.respondFileError(error: AnalysisFileError) {
     val status = when (error) {
         AnalysisFileError.FILE_NOT_FOUND, AnalysisFileError.FILE_SOURCE_NOT_FOUND -> HttpStatusCode.NotFound
         AnalysisFileError.ANALYSIS_EXPIRED -> HttpStatusCode.Gone
+        AnalysisFileError.GITHUB_ACCESS_REVOKED -> HttpStatusCode.Forbidden
         else -> HttpStatusCode.UnprocessableEntity
     }
     val message = when (error) {
@@ -80,6 +82,7 @@ private suspend fun ApplicationCall.respondFileError(error: AnalysisFileError) {
         AnalysisFileError.FILE_NOT_TEXT -> "Файл не удалось прочитать как текст UTF-8."
         AnalysisFileError.FILE_NOT_SUPPORTED -> "Этот тип файла недоступен для просмотра."
         AnalysisFileError.ANALYSIS_EXPIRED -> "Срок хранения анализа истёк."
+        AnalysisFileError.GITHUB_ACCESS_REVOKED -> "Доступ к репозиторию отозван."
     }
     respondAnalysisError(status, error.name, message)
 }

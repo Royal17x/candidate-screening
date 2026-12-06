@@ -21,13 +21,15 @@ data class AnalysisFileSlice(
 )
 
 enum class AnalysisFileError {
-    FILE_NOT_FOUND, FILE_SOURCE_NOT_FOUND, FILE_NOT_SUPPORTED, FILE_TOO_LARGE, FILE_NOT_TEXT, ANALYSIS_EXPIRED
+    FILE_NOT_FOUND, FILE_SOURCE_NOT_FOUND, FILE_NOT_SUPPORTED, FILE_TOO_LARGE, FILE_NOT_TEXT,
+    ANALYSIS_EXPIRED, GITHUB_ACCESS_REVOKED
 }
 
 class AnalysisFileException(val error: AnalysisFileError) : RuntimeException(error.name)
 
 class ReadAnalysisFile(
     private val analyses: AnalysisRepository,
+    private val sources: RepositorySourceProvider? = null,
     private val source: RepositoryBlobSource
 ) {
     suspend fun execute(
@@ -38,8 +40,12 @@ class ReadAnalysisFile(
         limit: Int
     ): AnalysisFileSlice {
         require(fromLine > 0 && limit in 1..MAX_FILE_PAGE_LINES)
-        if (analyses.findByOwnerAndId(ownerSessionId, analysisId)?.isExpired() == true) {
+        val analysis = analyses.findByOwnerAndId(ownerSessionId, analysisId)
+        if (analysis?.isExpired() == true) {
             throw AnalysisFileException(AnalysisFileError.ANALYSIS_EXPIRED)
+        }
+        if (analysis?.repositoryAccessRevoked == true) {
+            throw AnalysisFileException(AnalysisFileError.GITHUB_ACCESS_REVOKED)
         }
         val file = analyses.findFile(ownerSessionId, analysisId, fileId)
             ?: throw AnalysisFileException(AnalysisFileError.FILE_NOT_FOUND)
@@ -51,7 +57,11 @@ class ReadAnalysisFile(
             throw AnalysisFileException(AnalysisFileError.FILE_TOO_LARGE)
         }
 
-        val bytes = source.fetchBlob(file.repositoryUrl, file.objectSha)
+        val reader = if (file.githubConnectionId == null) source else {
+            sources?.resolve(ownerSessionId, file.githubConnectionId)
+                ?: throw AnalysisFileException(AnalysisFileError.GITHUB_ACCESS_REVOKED)
+        }
+        val bytes = reader.fetchBlob(file.repositoryUrl, file.objectSha)
         val text = decodeSnapshotText(bytes)
 
         val lines = if (text.isEmpty()) {

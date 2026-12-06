@@ -3,11 +3,10 @@ package com.aicodescreening.infrastructure.github
 import com.aicodescreening.application.analysis.AnalysisFileError
 import com.aicodescreening.application.analysis.AnalysisFileException
 import com.aicodescreening.application.analysis.MAX_TEXT_FILE_BYTES
-import com.aicodescreening.application.analysis.RepositoryBlobSource
+import com.aicodescreening.application.analysis.RepositorySource
 
 import com.aicodescreening.application.analysis.RepositoryFetchException
 import com.aicodescreening.application.analysis.RepositoryRevision
-import com.aicodescreening.application.analysis.RepositorySnapshotSource
 import com.aicodescreening.application.analysis.RepositoryTree
 import com.aicodescreening.application.analysis.RepositoryTreeEntry
 import com.aicodescreening.domain.analysis.GitHubRepository
@@ -30,10 +29,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-class GitHubRepositoryClient : RepositorySnapshotSource, RepositoryBlobSource {
-    private val http = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(5))
-        .build()
+class GitHubRepositoryClient private constructor(
+    private val http: HttpClient,
+    private val accessToken: String?
+) : RepositorySource {
+    constructor() : this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(), null)
+
+    internal fun withAccessToken(token: String): GitHubRepositoryClient = GitHubRepositoryClient(http, token)
 
     override suspend fun resolveRevision(repositoryUrl: String): RepositoryRevision {
         val root = repoPath(repositoryUrl)
@@ -129,6 +131,7 @@ class GitHubRepositoryClient : RepositorySnapshotSource, RepositoryBlobSource {
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "candidate-screening")
             .GET()
+            .apply { accessToken?.let { header("Authorization", "Bearer $it") } }
             .build()
 
         return try {
@@ -139,9 +142,18 @@ class GitHubRepositoryClient : RepositorySnapshotSource, RepositoryBlobSource {
                     response.body().use { body ->
                         when (response.statusCode()) {
                             200 -> Unit
-                            404 -> throw RepositoryFetchException("REPOSITORY_NOT_ACCESSIBLE")
+                            401, 404 -> throw RepositoryFetchException(
+                                if (accessToken == null) "REPOSITORY_NOT_ACCESSIBLE" else "GITHUB_ACCESS_REVOKED"
+                            )
                             409 -> throw RepositoryFetchException("REPOSITORY_EMPTY")
-                            403, 429 -> throw RepositoryFetchException("GITHUB_ACCESS_LIMITED")
+                            403 -> {
+                                val limited = response.headers().firstValue("Retry-After").isPresent ||
+                                    response.headers().firstValue("X-RateLimit-Remaining").orElse("") == "0"
+                                throw RepositoryFetchException(
+                                    if (accessToken != null && !limited) "GITHUB_ACCESS_REVOKED" else "GITHUB_ACCESS_LIMITED"
+                                )
+                            }
+                            429 -> throw RepositoryFetchException("GITHUB_ACCESS_LIMITED")
                             else -> throw RepositoryFetchException("GITHUB_UNAVAILABLE")
                         }
 

@@ -10,7 +10,8 @@ data class Analysis(
     val stage: String? = null,
     val progressPercent: Int = 0,
     val failureCode: String? = null,
-    val expiresAt: Instant? = null
+    val expiresAt: Instant? = null,
+    val repositoryAccessRevoked: Boolean = false
 ) {
     fun isExpired(now: Instant = Instant.now()): Boolean =
         expiresAt?.let { !it.isAfter(now) } == true
@@ -21,13 +22,15 @@ data class NewAnalysis(
     val idempotencyKey: UUID,
     val repositoryUrl: String,
     val accessMode: String,
-    val settingsJson: String
+    val settingsJson: String,
+    val githubConnectionId: UUID? = null
 )
 
 sealed interface CreateAnalysisResult {
     data class Accepted(val analysis: Analysis) : CreateAnalysisResult
     data object IdempotencyConflict : CreateAnalysisResult
     data object ActiveAnalysisExists : CreateAnalysisResult
+    data object RepositoryAccessDenied : CreateAnalysisResult
     data class RateLimited(
         val code: String,
         val retryAfterSeconds: Long
@@ -48,7 +51,8 @@ data class SnapshotFile(
     val path: String,
     val mode: String,
     val kind: String,
-    val sizeBytes: Long?
+    val sizeBytes: Long?,
+    val githubConnectionId: UUID? = null
 )
 
 interface AnalysisRepository {

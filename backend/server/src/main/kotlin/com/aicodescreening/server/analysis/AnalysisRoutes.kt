@@ -63,21 +63,15 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
             }
 
             val valid = validation as AnalysisRequestValidation.Valid
-            if (valid.request.accessMode == RepositoryAccessMode.PRIVATE) {
-                call.respondAnalysisError(
-                    HttpStatusCode.UnprocessableEntity,
-                    "PRIVATE_REPOSITORIES_UNAVAILABLE",
-                    "Подключение приватных репозиториев пока недоступно."
-                )
-                return@post
-            }
-
             val result = repository.create(
                 NewAnalysis(
                     ownerSessionId = call.ownerSessionId(),
                     idempotencyKey = valid.idempotencyKey,
                     repositoryUrl = valid.request.repositoryUrl,
                     accessMode = valid.request.accessMode.name,
+                    githubConnectionId = if (valid.request.accessMode == RepositoryAccessMode.PRIVATE) {
+                        valid.request.githubConnectionId?.let(UUID::fromString)
+                    } else null,
                     settingsJson = settingsJson.encodeToString(
                         CreateAnalysisRequest.serializer(),
                         valid.request
@@ -110,6 +104,8 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                     "ACTIVE_ANALYSIS_EXISTS",
                     "У этой сессии уже есть активный анализ."
                 )
+
+                CreateAnalysisResult.RepositoryAccessDenied -> call.respondGitHubAccessRevoked()
 
                 is CreateAnalysisResult.RateLimited -> {
                     call.response.headers.append(
@@ -148,6 +144,10 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                 call.respondExpiredAnalysis()
                 return@get
             }
+            if (analysis.repositoryAccessRevoked) {
+                call.respondGitHubAccessRevoked()
+                return@get
+            }
             val warnings = repository.findReport(call.ownerSessionId(), analysis.id)?.warnings
             call.respond(analysis.toStatusResponse(warnings))
         }
@@ -170,6 +170,10 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                 return@get
             }
 
+            if (analysis.repositoryAccessRevoked) {
+                call.respondGitHubAccessRevoked()
+                return@get
+            }
             val query = call.request.queryParameters
             val rawLimit = query["limit"]
             val limit = rawLimit?.toIntOrNull() ?: if (rawLimit == null) 100 else 0
@@ -235,6 +239,10 @@ internal fun Route.analysisRoutes(repository: AnalysisRepository, readFile: Read
                 call.respondExpiredAnalysis()
                 return@get
             }
+            if (analysis.repositoryAccessRevoked) {
+                call.respondGitHubAccessRevoked()
+                return@get
+            }
             val report = repository.findReport(owner, id)
             if (report == null) {
                 call.respondAnalysisError(
@@ -282,6 +290,9 @@ internal suspend fun ApplicationCall.respondAnalysisNotFound() =
 
 internal suspend fun ApplicationCall.respondExpiredAnalysis() =
     respondAnalysisError(HttpStatusCode.Gone, "ANALYSIS_EXPIRED", "Срок хранения анализа истёк.")
+
+internal suspend fun ApplicationCall.respondGitHubAccessRevoked() =
+    respondAnalysisError(HttpStatusCode.Forbidden, "GITHUB_ACCESS_REVOKED", "Привяжите GitHub и проверьте доступ приложения к репозиторию.")
 
 internal fun ApplicationCall.ownerSessionId(): UUID =
     UUID.fromString(checkNotNull(principal<UserIdPrincipal>()).name)

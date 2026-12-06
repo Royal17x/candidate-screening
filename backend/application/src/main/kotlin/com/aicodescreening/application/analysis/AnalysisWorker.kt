@@ -10,7 +10,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class AnalysisWorker(
     private val jobs: AnalysisJobRepository,
-    private val source: RepositorySnapshotSource,
+    private val sources: RepositorySourceProvider,
     private val reports: RepositoryReportBuilder
 ) {
     suspend fun processNext(): Boolean {
@@ -50,6 +50,7 @@ class AnalysisWorker(
     }
 
     private suspend fun process(job: ClaimedAnalysisJob) {
+        val source = sources.resolve(job.ownerSessionId, job.githubConnectionId)
         val revision = job.revision ?: source.resolveRevision(job.repositoryUrl)
         if (job.revision == null && !jobs.saveRevision(job, revision)) return
         val fetched = source.fetchTree(job.repositoryUrl, revision.treeSha)
@@ -57,7 +58,7 @@ class AnalysisWorker(
             entry.copy(fileId = UUID.nameUUIDFromBytes("${job.analysisId}:${entry.path}".encodeToByteArray()))
         })
         if (!jobs.markReportStarted(job)) return
-        val report = reports.build(job, revision, tree)
+        val report = reports.build(job, revision, tree, source)
         jobs.publishTree(job, tree, report)
     }
 }

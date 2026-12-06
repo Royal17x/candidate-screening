@@ -1,6 +1,7 @@
 package com.aicodescreening.server
 
 import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.analysis.GitHubConnections
 import com.aicodescreening.application.analysis.ReadAnalysisFile
 import com.aicodescreening.application.analysis.RepositoryReportBuilder
 import com.aicodescreening.application.session.AuthenticateSession
@@ -10,6 +11,7 @@ import com.aicodescreening.infrastructure.database.DatabaseConnection
 import com.aicodescreening.infrastructure.database.loadDatabaseConfig
 import com.aicodescreening.infrastructure.session.SecureSessionTokens
 import com.aicodescreening.server.analysis.analysisRoutes
+import com.aicodescreening.server.analysis.githubConnectionRoutes
 import com.aicodescreening.server.session.configureSessionAuthentication
 import com.aicodescreening.server.session.sessionRoutes
 import io.ktor.http.HttpStatusCode
@@ -17,6 +19,8 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import io.ktor.server.application.log
+import io.ktor.server.application.pluginOrNull
+import io.ktor.server.auth.Authentication
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -33,6 +37,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.hours
 import com.aicodescreening.application.analysis.AnalysisWorker
 import com.aicodescreening.infrastructure.github.GitHubRepositoryClient
+import com.aicodescreening.infrastructure.github.GitHubRepositorySources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -49,9 +54,11 @@ fun main() {
         val createSession = CreateSession(database.sessionRepository(), tokens)
         val authenticateSession = AuthenticateSession(database.activeSessionRepository(), tokens)
         val github = GitHubRepositoryClient()
+        val connections = database.githubConnections()
+        val sources = GitHubRepositorySources(github, connections)
         val analyses = database.analysisRepository()
         val worker = AnalysisWorker(
-            database.analysisJobRepository(), github,
+            database.analysisJobRepository(), sources,
             RepositoryReportBuilder(github, database.aiAnalysisGateway())
         )
 
@@ -61,12 +68,14 @@ fun main() {
                 createSession = createSession,
                 sessionRequestsPerHour = config.sessionRequestsPerHour,
                 analysisRepository = analyses,
-                readFile = ReadAnalysisFile(analyses, github)
+                readFile = ReadAnalysisFile(analyses, sources, github),
+                githubConnections = connections
             )
             launch {
                 while (isActive) {
                     try {
                         analyses.purgeExpired()
+                        connections?.purgeExpired()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -99,7 +108,8 @@ fun Application.module(
     createSession: CreateSession? = null,
     sessionRequestsPerHour: Int = DEFAULT_SESSION_REQUESTS_PER_HOUR,
     analysisRepository: AnalysisRepository? = null,
-    readFile: ReadAnalysisFile? = null
+    readFile: ReadAnalysisFile? = null,
+    githubConnections: GitHubConnections? = null
 ) {
     log.info("Настройка маршрутов приложения")
 
@@ -158,6 +168,9 @@ fun Application.module(
 
         if (analysisRepository != null) {
             analysisRoutes(analysisRepository, readFile)
+        }
+        if (pluginOrNull(Authentication) != null) {
+            githubConnectionRoutes(githubConnections)
         }
     }
 }

@@ -5,6 +5,7 @@ import com.aicodescreening.application.analysis.AnalysisReport
 import com.aicodescreening.application.analysis.ClaimedAnalysisJob
 import com.aicodescreening.application.analysis.RepositoryRevision
 import com.aicodescreening.application.analysis.RepositoryTree
+import com.aicodescreening.infrastructure.github.githubConnectionActive
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import java.time.OffsetDateTime
@@ -68,6 +69,13 @@ internal class PostgresAnalysisJobRepository(
                 closeAsFailed(analysisId, "QUEUE_WAIT_TIMEOUT")
                 return@transaction null
             }
+            if (analysis[AnalysesTable.accessMode] == "PRIVATE" && !githubConnectionActive(
+                    analysis[AnalysesTable.ownerSessionId], analysis[AnalysesTable.githubConnectionId]
+                )
+            ) {
+                closeAsFailed(analysisId, "GITHUB_ACCESS_REVOKED")
+                return@transaction null
+            }
             val token = UUID.randomUUID()
 
             AnalysisJobsTable.update({ AnalysisJobsTable.analysisId eq analysisId }) {
@@ -93,7 +101,9 @@ internal class PostgresAnalysisJobRepository(
                         treeSha = checkNotNull(analysis[AnalysesTable.treeSha])
                     )
                 },
-                settingsJson = analysis[AnalysesTable.settingsSnapshot]
+                settingsJson = analysis[AnalysesTable.settingsSnapshot],
+                ownerSessionId = analysis[AnalysesTable.ownerSessionId],
+                githubConnectionId = analysis[AnalysesTable.githubConnectionId]
             )
         }
     }
@@ -126,6 +136,10 @@ internal class PostgresAnalysisJobRepository(
         tree: RepositoryTree,
         report: AnalysisReport?
     ): Boolean = withLease(job) {
+        if (job.githubConnectionId != null && !githubConnectionActive(job.ownerSessionId, job.githubConnectionId, lock = true)) {
+            closeAsFailed(job.analysisId, "GITHUB_ACCESS_REVOKED")
+            return@withLease
+        }
         if (tree.entries.isNotEmpty()) {
             RepositoryTreeEntriesTable.batchInsert(tree.entries) { entry ->
                 this[RepositoryTreeEntriesTable.analysisId] = job.analysisId

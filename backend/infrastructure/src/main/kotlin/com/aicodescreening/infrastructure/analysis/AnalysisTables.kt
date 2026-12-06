@@ -10,6 +10,7 @@ internal object AnalysesTable : Table("analyses") {
     val ownerSessionId = javaUUID("owner_session_id")
     val repositoryUrl = text("repository_url")
     val accessMode = text("access_mode")
+    val githubConnectionId = javaUUID("github_connection_id").nullable()
     val settingsSnapshot = jsonb<String>("settings_snapshot", { it }, { it })
     val status = text("status")
     val createdAt = timestampWithTimeZone("created_at")

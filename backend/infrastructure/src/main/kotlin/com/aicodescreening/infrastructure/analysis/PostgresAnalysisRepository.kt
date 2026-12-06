@@ -6,6 +6,7 @@ import com.aicodescreening.application.analysis.AnalysisReport
 import com.aicodescreening.application.analysis.CreateAnalysisResult
 import com.aicodescreening.application.analysis.NewAnalysis
 import com.aicodescreening.infrastructure.session.SessionsTable
+import com.aicodescreening.infrastructure.github.githubConnectionActive
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
@@ -74,6 +75,10 @@ internal class PostgresAnalysisRepository(
                     return@transaction CreateAnalysisResult.Accepted(analysis)
                 }
 
+                if (request.accessMode == "PRIVATE" &&
+                    !githubConnectionActive(request.ownerSessionId, request.githubConnectionId)
+                ) return@transaction CreateAnalysisResult.RepositoryAccessDenied
+
                 val hasActiveAnalysis = AnalysesTable.select(AnalysesTable.id)
                     .where {
                         (AnalysesTable.ownerSessionId eq request.ownerSessionId) and
@@ -126,6 +131,7 @@ internal class PostgresAnalysisRepository(
                     it[ownerSessionId] = request.ownerSessionId
                     it[repositoryUrl] = request.repositoryUrl
                     it[accessMode] = request.accessMode
+                    it[githubConnectionId] = request.githubConnectionId
                     it[settingsSnapshot] = request.settingsJson
                     it[status] = QUEUED
                     it[AnalysesTable.createdAt] = createdAt
@@ -177,6 +183,7 @@ internal class PostgresAnalysisRepository(
                                 (AnalysesTable.expiresAt greater Instant.now().atOffset(ZoneOffset.UTC)))
                 }
                 .singleOrNull() ?: return@transaction null
+            if (analysis.accessRevoked()) return@transaction null
 
             val rows = RepositoryTreeEntriesTable.selectAll()
                 .where {
@@ -225,11 +232,11 @@ internal class PostgresAnalysisRepository(
                     (AnalysesTable.id eq id) and
                         (AnalysesTable.ownerSessionId eq ownerSessionId) and
                         (AnalysesTable.treeReady eq true) and
-                        (AnalysesTable.accessMode eq "PUBLIC") and
                         (AnalysesTable.expiresAt.isNull() or
                             (AnalysesTable.expiresAt greater Instant.now().atOffset(ZoneOffset.UTC)))
                 }
                 .singleOrNull() ?: return@transaction null
+            if (analysis.accessRevoked()) return@transaction null
 
             val entry = RepositoryTreeEntriesTable.selectAll()
                 .where {
@@ -245,18 +252,19 @@ internal class PostgresAnalysisRepository(
                 path = entry[RepositoryTreeEntriesTable.path],
                 mode = entry[RepositoryTreeEntriesTable.mode],
                 kind = entry[RepositoryTreeEntriesTable.kind],
-                sizeBytes = entry[RepositoryTreeEntriesTable.sizeBytes]
+                sizeBytes = entry[RepositoryTreeEntriesTable.sizeBytes],
+                githubConnectionId = analysis[AnalysesTable.githubConnectionId]
             )
         }
     }
     override suspend fun findReport(ownerSessionId: UUID, id: UUID): AnalysisReport? =
         withContext(Dispatchers.IO) {
             transaction(db = database) {
-                val owned = AnalysesTable.select(AnalysesTable.id).where {
+                val owned = AnalysesTable.selectAll().where {
                     (AnalysesTable.id eq id) and (AnalysesTable.ownerSessionId eq ownerSessionId) and
                         (AnalysesTable.expiresAt greater Instant.now().atOffset(ZoneOffset.UTC))
-                }.any()
-                if (!owned) return@transaction null
+                }.singleOrNull() ?: return@transaction null
+                if (owned.accessRevoked()) return@transaction null
                 AnalysisReportsTable.select(AnalysisReportsTable.payload)
                     .where { AnalysisReportsTable.analysisId eq id }
                     .singleOrNull()
@@ -337,5 +345,10 @@ private fun ResultRow.toAnalysis() = Analysis(
     stage = this[AnalysesTable.stage],
     progressPercent = this[AnalysesTable.progressPercent],
     failureCode = this[AnalysesTable.failureCode],
-    expiresAt = this[AnalysesTable.expiresAt]?.toInstant()
+    expiresAt = this[AnalysesTable.expiresAt]?.toInstant(),
+    repositoryAccessRevoked = accessRevoked()
 )
+
+private fun ResultRow.accessRevoked(): Boolean =
+    this[AnalysesTable.accessMode] == "PRIVATE" &&
+        !githubConnectionActive(this[AnalysesTable.ownerSessionId], this[AnalysesTable.githubConnectionId])
