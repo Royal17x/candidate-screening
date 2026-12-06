@@ -61,3 +61,9 @@ internal object SourceFilesTable : Table("source_files") {
     val fileId = javaUUID("file_id")
     val content = binary("content")
 }
+
+internal object AnalysisAdmissionsTable : Table("analysis_admissions") {
+    val analysisId = javaUUID("analysis_id")
+    val ownerSessionId = javaUUID("owner_session_id")
+    val admittedAt = timestampWithTimeZone("admitted_at")
+}

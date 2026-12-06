@@ -94,17 +94,17 @@ internal class PostgresAnalysisRepository(
                 val now = Instant.now().truncatedTo(ChronoUnit.MICROS)
                 val createdAt = now.atOffset(ZoneOffset.UTC)
                 val hourAgo = createdAt.minusHours(1)
-                val recentAnalyses = AnalysesTable.select(AnalysesTable.createdAt)
+                val recentAnalyses = AnalysisAdmissionsTable.select(AnalysisAdmissionsTable.admittedAt)
                     .where {
-                        (AnalysesTable.ownerSessionId eq request.ownerSessionId) and
-                                (AnalysesTable.createdAt greater hourAgo)
+                        (AnalysisAdmissionsTable.ownerSessionId eq request.ownerSessionId) and
+                                (AnalysisAdmissionsTable.admittedAt greater hourAgo)
                     }
-                    .orderBy(AnalysesTable.createdAt)
+                    .orderBy(AnalysisAdmissionsTable.admittedAt)
                     .limit(maxAnalysesPerHour)
                     .toList()
 
                 if (recentAnalyses.size >= maxAnalysesPerHour) {
-                    val quotaResetsAt = recentAnalyses.first()[AnalysesTable.createdAt]
+                    val quotaResetsAt = recentAnalyses.first()[AnalysisAdmissionsTable.admittedAt]
                         .plusHours(1)
                         .toInstant()
                     val retryAfter = (Duration.between(now, quotaResetsAt).seconds + 1)
@@ -148,6 +148,12 @@ internal class PostgresAnalysisRepository(
                     it[key] = request.idempotencyKey
                     it[IdempotencyRecordsTable.analysisId] = analysisId
                     it[IdempotencyRecordsTable.requestHash] = requestHash
+                }
+
+                AnalysisAdmissionsTable.insert {
+                    it[AnalysisAdmissionsTable.analysisId] = analysisId
+                    it[ownerSessionId] = request.ownerSessionId
+                    it[admittedAt] = createdAt
                 }
 
                 CreateAnalysisResult.Accepted(Analysis(analysisId, QUEUED, now))
@@ -312,6 +318,7 @@ internal class PostgresAnalysisRepository(
     override suspend fun purgeExpired() = withContext(Dispatchers.IO) {
         transaction(db = database) {
             val now = Instant.now().atOffset(ZoneOffset.UTC)
+            AnalysisAdmissionsTable.deleteWhere { AnalysisAdmissionsTable.admittedAt lessEq now.minusHours(1) }
             val expired = AnalysesTable.select(AnalysesTable.id)
                 .where { AnalysesTable.expiresAt lessEq now }
                 .orderBy(AnalysesTable.expiresAt)

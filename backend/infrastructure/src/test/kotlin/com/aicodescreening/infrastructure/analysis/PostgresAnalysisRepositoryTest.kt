@@ -188,6 +188,18 @@ class PostgresAnalysisJobRepositoryTest {
                         }
                     }
                 }
+                repeat(3) {
+                    val accepted = assertIs<CreateAnalysisResult.Accepted>(
+                        analyses.create(NewAnalysis(ownerId, UUID.randomUUID(), winner.repositoryUrl, "PUBLIC", "{}"))
+                    )
+                    assertEquals(true, analyses.delete(ownerId, accepted.analysis.id))
+                }
+                assertEquals(
+                    "ANALYSIS_QUOTA_EXCEEDED",
+                    assertIs<CreateAnalysisResult.RateLimited>(
+                        analyses.create(NewAnalysis(ownerId, UUID.randomUUID(), winner.repositoryUrl, "PUBLIC", "{}"))
+                    ).code
+                )
             }
         }
     }
