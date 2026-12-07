@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {
@@ -15,6 +16,8 @@ dependencies {
     implementation(libs.exposed.java.time)
     implementation(libs.coroutines.core)
 
+    implementation(libs.exposed.json)
+    implementation(libs.serialization.json)
     implementation(libs.hikari)
     implementation(libs.flyway.core)
 

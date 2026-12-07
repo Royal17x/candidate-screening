@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.testcontainers.postgresql.PostgreSQLContainer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -40,6 +41,38 @@ class PostgresSessionRepositoryTest {
                 database.migrate()
 
                 database.sessionRepository().create(session)
+
+                val activeSessions = database.activeSessionRepository()
+                val lifetime = Duration.ofDays(30)
+                val requestTime = session.expiresAt.minusSeconds(60)
+                val renewedExpiry = requestTime.plus(lifetime)
+
+                assertEquals(
+                    session.id,
+                    activeSessions.renewIfActive(session.tokenHash, requestTime, renewedExpiry)
+                )
+
+                val earlierRequest = requestTime.minusSeconds(1)
+                assertEquals(
+                    session.id,
+                    activeSessions.renewIfActive(
+                        session.tokenHash,
+                        earlierRequest,
+                        earlierRequest.plus(lifetime)
+                    )
+                )
+
+                assertNull(
+                    activeSessions.renewIfActive(
+                        session.tokenHash,
+                        renewedExpiry,
+                        renewedExpiry.plus(lifetime)
+                    )
+                )
+
+                assertNull(
+                    activeSessions.renewIfActive("b".repeat(64), requestTime, renewedExpiry)
+                )
 
                 DriverManager.getConnection(
                     config.jdbcUrl,
@@ -78,7 +111,8 @@ class PostgresSessionRepositoryTest {
                                 ).toInstant()
 
                                 val expected = when (column) {
-                                    "expires_at" -> session.expiresAt
+                                    "expires_at" -> renewedExpiry
+                                    "last_activity_at" -> requestTime
                                     else -> now
                                 }
 
