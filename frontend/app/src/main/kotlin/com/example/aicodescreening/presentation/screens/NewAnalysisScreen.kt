@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,14 +37,12 @@ import com.example.aicodescreening.presentation.components.LevelSelector
 import com.example.aicodescreening.presentation.components.PrimaryButton
 import com.example.aicodescreening.presentation.components.RoleDropdown
 import com.example.aicodescreening.presentation.components.TitleWithCaption
+import com.example.aicodescreening.presentation.components.appTextFieldColors
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.ErrorColor
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
-import com.example.aicodescreening.presentation.theme.Outline
-import com.example.aicodescreening.presentation.theme.OutlineVariant
-import com.example.aicodescreening.presentation.theme.Primary
 import com.example.aicodescreening.presentation.theme.SecondaryContainer
 import com.example.aicodescreening.presentation.theme.SurfaceContainerLow
 
@@ -100,22 +97,13 @@ fun NewAnalysisScreen(
                     leadingIcon = { DrawableIcon(R.drawable.ic_search, 24.dp, tint = OnSurfaceVariant) },
                     singleLine = true,
                     isError = urlError,
-                    supportingText = {
-                        Text(
-                            when {
-                                urlError && problem?.example != null && !problem.message.contains(problem.example) ->
-                                    "${problem.message}. Пример: ${problem.example}"
-                                urlError -> problem?.message.orEmpty()
-                                else -> "Публичные репозитории GitHub с Kotlin-кодом"
-                            }
-                        )
-                    },
+                    supportingText = { Text(repositoryLinkHint(problem)) },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Done,
                         autoCorrectEnabled = false
                     ),
-                    colors = fieldColors(),
+                    colors = appTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 RoleDropdown(
@@ -184,15 +172,16 @@ private fun SettingRow(
     }
 }
 
-@Composable
-internal fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    unfocusedBorderColor = Outline,
-    focusedBorderColor = Primary,
-    focusedLabelColor = Primary,
-    cursorColor = Primary,
-    unfocusedContainerColor = Background,
-    focusedContainerColor = Background
-)
+private fun repositoryLinkHint(problem: StartProblem?): String {
+    if (problem == null || problem.message.isBlank()) {
+        return "Публичные репозитории GitHub с Kotlin-кодом"
+    }
+    val example = problem.example
+    if (example != null && !problem.message.contains(example)) {
+        return "${problem.message}. Пример: $example"
+    }
+    return problem.message
+}
 
 @Preview(widthDp = 412, heightDp = 915)
 @Composable

@@ -38,23 +38,29 @@ HttpURLConnection + org.json (GitHub) · android.graphics.pdf (экспорт)
 app/src/
 ├── main/
 │   ├── kotlin/com/example/aicodescreening/
-│   │   ├── MainActivity.kt           входная точка приложения и выбор экрана
-│   │   ├── presentation/            экраны, состояние интерфейса и общие компоненты
+│   │   ├── MainActivity.kt           входная точка Android-приложения
+│   │   ├── presentation/            состояние интерфейса (AppViewModel)
+│   │   │   ├── navigation/           выбор экрана, вкладки и кнопка «Назад»
 │   │   │   ├── screens/              экраны приложения
 │   │   │   ├── components/           общие кнопки, поля и блоки кода
 │   │   │   └── theme/                цвета и типографика
 │   │   ├── repositoryanalysis/       проверка ссылки, анализ и вопросы
 │   │   │   ├── github/               загрузка и чтение снимка репозитория
-│   │   │   └── skills/               рубрики и проверка навыков
+│   │   │   └── skills/               рубрики и поиск свидетельств навыков
 │   │   ├── model/                    модели для анализа и отчёта
 │   │   ├── storage/                  локальные настройки, история и заметки
 │   │   ├── pdf/                      экспорт отчёта в PDF
 │   │   └── preview/                  примеры данных для предпросмотра в IDE
 │   ├── res/                          иконки и другие ресурсы Android
-│   └── AndroidManifest.xml            точка входа приложения и разрешения
+│   └── AndroidManifest.xml            стартовая Activity, значок, тема и разрешения
 ├── test/kotlin/                       юнит-тесты
 └── androidTest/kotlin/                тесты для устройства или эмулятора
 ```
+
+Чтобы проследить, как формируется отчёт, начни с `AppViewModel.startAnalysis()`. ViewModel проверяет ссылку
+и передаёт владельца, имя репозитория и настройки в `AnalysisEngine`. Движок получает снимок через
+`GitHubSource`, передаёт Kotlin-файлы в `SkillEvaluator` и возвращает отчёт.
+`Rubric.kt` содержит правила, по которым ищутся свидетельства.
 
 ## Запуск
 

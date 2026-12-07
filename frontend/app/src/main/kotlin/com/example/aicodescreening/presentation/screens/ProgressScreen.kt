@@ -49,6 +49,7 @@ import com.example.aicodescreening.presentation.components.DrawableIcon
 import com.example.aicodescreening.presentation.components.IconTile
 import com.example.aicodescreening.presentation.components.MetadataChip
 import com.example.aicodescreening.presentation.components.OutlinedPillButton
+import com.example.aicodescreening.presentation.roleDirection
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Accent
 import com.example.aicodescreening.presentation.theme.AccentContainer
@@ -246,10 +247,6 @@ private fun StageRow(stage: Stage) {
 }
 
 internal fun formatElapsed(seconds: Long): String = "%02d:%02d".format(seconds / 60, seconds % 60)
-
-/** «Kotlin Backend» из «Kotlin Backend-разработчик». */
-internal fun roleDirection(role: String): String =
-    role.substringBefore("-разработчик").substringBefore(" разработчик").trim().ifBlank { role }
 
 @Preview(widthDp = 412, heightDp = 915)
 @Composable

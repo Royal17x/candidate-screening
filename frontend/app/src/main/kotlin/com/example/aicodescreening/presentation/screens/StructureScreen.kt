@@ -54,34 +54,47 @@ private val codeExtensions = setOf(
     "swift", "dart", "rb", "php", "cpp", "c", "h", "scala", "sql", "sh"
 )
 
-private class TreeNode(val name: String, val path: String, val isDirectory: Boolean, val size: Long) {
+private class TreeNode(
+    val name: String,
+    val path: String,
+    val isDirectory: Boolean,
+    val size: Long
+) {
     val children = sortedMapOf<String, TreeNode>()
 }
 
 private data class TreeRow(val node: TreeNode, val depth: Int)
 
 private fun buildTree(entries: List<Entry>): TreeNode {
-    val root = TreeNode("", "", true, 0)
+    val root = TreeNode(name = "", path = "", isDirectory = true, size = 0)
     for (entry in entries.sortedBy { it.path }) {
         val parts = entry.path.split('/').filter { it.isNotEmpty() }
-        var current = root
-        parts.forEachIndexed { index, part ->
-            val isLast = index == parts.lastIndex
-            val path = parts.take(index + 1).joinToString("/")
-            current = current.children.getOrPut(part) {
-                TreeNode(part, path, if (isLast) entry.isDirectory else true, if (isLast) entry.size else 0)
+        var parent = root
+        var nodePath = ""
+        for ((index, name) in parts.withIndex()) {
+            val isEntry = index == parts.lastIndex
+            nodePath = if (nodePath.isEmpty()) name else "$nodePath/$name"
+            parent = parent.children.getOrPut(name) {
+                TreeNode(
+                    name = name,
+                    path = nodePath,
+                    isDirectory = !isEntry || entry.isDirectory,
+                    size = if (isEntry) entry.size else 0
+                )
             }
         }
     }
     return root
 }
 
-private fun flatten(node: TreeNode, expanded: Set<String>, depth: Int, out: MutableList<TreeRow>) {
+private fun appendVisibleRows(node: TreeNode, expanded: Set<String>, depth: Int, rows: MutableList<TreeRow>) {
     // Сначала папки, затем файлы.
     val ordered = node.children.values.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
     for (child in ordered) {
-        out += TreeRow(child, depth)
-        if (child.isDirectory && child.path in expanded) flatten(child, expanded, depth + 1, out)
+        rows += TreeRow(child, depth)
+        if (child.isDirectory && child.path in expanded) {
+            appendVisibleRows(child, expanded, depth + 1, rows)
+        }
     }
 }
 
@@ -99,7 +112,11 @@ fun StructureScreen(analysis: Analysis, onBack: () -> Unit, onOpenHotspot: (Hots
     }
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
     var selected by rememberSaveable { mutableStateOf(result.hotspots.firstOrNull()?.path) }
-    val rows = remember(tree, expanded) { mutableListOf<TreeRow>().also { flatten(tree, expanded, 0, it) } }
+    val rows = remember(tree, expanded) {
+        val visibleRows = mutableListOf<TreeRow>()
+        appendVisibleRows(tree, expanded, depth = 0, rows = visibleRows)
+        visibleRows
+    }
     val totalSize = formatSize(result.metrics.sizeBytes)
 
     Column(Modifier.fillMaxSize().background(Background)) {

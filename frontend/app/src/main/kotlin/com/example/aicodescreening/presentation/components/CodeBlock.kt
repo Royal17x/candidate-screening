@@ -38,56 +38,79 @@ private val keywordPattern = Regex(
 
 /** Блок кода с номерами строк и подсветкой строк-свидетельств. */
 @Composable
-fun CodeBlock(code: List<CodeLine>, language: String, modifier: Modifier = Modifier, onCopy: () -> Unit) {
+fun CodeBlock(
+    code: List<CodeLine>,
+    language: String,
+    modifier: Modifier = Modifier,
+    onCopy: () -> Unit
+) {
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(CodeBackground, RoundedCornerShape(16.dp))
             .padding(start = 10.dp, end = 12.dp, top = 4.dp, bottom = 14.dp)
     ) {
-        Row(
+        CodeBlockHeader(language = language, onCopy = onCopy)
+        val scrollState = rememberScrollState()
+        Column(Modifier.horizontalScroll(scrollState)) {
+            for (line in code) {
+                CodeLineRow(line)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeBlockHeader(language: String, onCopy: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DrawableIcon(R.drawable.ic_file_code_2, 16.dp)
+        Text(
+            text = language.uppercase(),
+            style = MonoSmall,
+            color = CodeMuted,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DrawableIcon(R.drawable.ic_file_code_2, 16.dp)
-            Text(
-                language.uppercase(),
-                style = MonoSmall,
-                color = CodeMuted,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 7.dp)
+                .weight(1f)
+                .padding(start = 7.dp)
+        )
+        IconButton(onClick = onCopy) {
+            Icon(
+                painter = painterResource(R.drawable.ic_copy),
+                contentDescription = "Копировать код",
+                tint = Color.Unspecified,
+                modifier = Modifier.size(18.dp)
             )
-            IconButton(onClick = onCopy) {
-                Icon(painterResource(R.drawable.ic_copy), contentDescription = "Копировать код", tint = Color.Unspecified, modifier = Modifier.size(18.dp))
-            }
         }
-        val horizontal = rememberScrollState()
-        Column(Modifier.horizontalScroll(horizontal)) {
-            code.forEach { line ->
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 20.dp)
-                        .background(if (line.highlighted) CodeHighlight else Color.Transparent),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        line.number.toString(),
-                        style = MonoSmall.copy(lineHeight = 20.sp),
-                        color = CodeMuted,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(32.dp)
-                    )
-                    Text(
-                        line.text.ifEmpty { " " },
-                        style = MonoSmall.copy(lineHeight = 20.sp),
-                        color = if (!line.highlighted && keywordPattern.containsMatchIn(line.text)) CodeKeyword else CodeText,
-                        softWrap = false
-                    )
-                }
-            }
-        }
+    }
+}
+
+@Composable
+private fun CodeLineRow(line: CodeLine) {
+    val lineStyle = MonoSmall.copy(lineHeight = 20.sp)
+    val backgroundColor = if (line.highlighted) CodeHighlight else Color.Transparent
+    val startsWithKeyword = keywordPattern.containsMatchIn(line.text)
+    val textColor = if (!line.highlighted && startsWithKeyword) CodeKeyword else CodeText
+
+    Row(
+        modifier = Modifier.heightIn(min = 20.dp).background(backgroundColor),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = line.number.toString(),
+            style = lineStyle,
+            color = CodeMuted,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(32.dp)
+        )
+        Text(
+            text = line.text.ifEmpty { " " },
+            style = lineStyle,
+            color = textColor,
+            softWrap = false
+        )
     }
 }

@@ -70,21 +70,16 @@ fun SettingsScreen(
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Уровень", style = MaterialTheme.typography.titleMedium, color = OnSurface)
-                LevelSelector(settings.level, { onSettingsChange(settings.copy(level = it)) }, height = 44.dp)
+                LevelSelector(
+                    level = settings.level,
+                    onChange = { level -> onSettingsChange(settings.copy(level = level)) },
+                    height = 44.dp
+                )
             }
 
             SectionHeading("Факторы анализа", "Выберите, что учитывать в отчёте")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Surface, RoundedCornerShape(16.dp))
-                    .padding(8.dp)
-            ) {
-                val factors = settings.factors
-                fun update(value: AnalysisFactors) = onSettingsChange(settings.copy(factors = value))
-                FactorRow("Структура проекта", "Модули, слои и связи", factors.structure) { update(factors.copy(structure = it)) }
-                FactorRow("Технологии и зависимости", "Стек, версии и риски", factors.technologies) { update(factors.copy(technologies = it)) }
-                FactorRow("Ключевые участки по роли", "Релевантность вакансии", factors.roleHotspots) { update(factors.copy(roleHotspots = it)) }
+            AnalysisFactorsCard(settings.factors) { factors ->
+                onSettingsChange(settings.copy(factors = factors))
             }
 
             SectionHeading("Источник и доступ")
@@ -114,6 +109,35 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AnalysisFactorsCard(factors: AnalysisFactors, onChange: (AnalysisFactors) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Surface, RoundedCornerShape(16.dp))
+            .padding(8.dp)
+    ) {
+        FactorRow(
+            title = "Структура проекта",
+            caption = "Модули, слои и связи",
+            checked = factors.structure,
+            onChange = { checked -> onChange(factors.copy(structure = checked)) }
+        )
+        FactorRow(
+            title = "Технологии и зависимости",
+            caption = "Стек, версии и риски",
+            checked = factors.technologies,
+            onChange = { checked -> onChange(factors.copy(technologies = checked)) }
+        )
+        FactorRow(
+            title = "Ключевые участки по роли",
+            caption = "Релевантность вакансии",
+            checked = factors.roleHotspots,
+            onChange = { checked -> onChange(factors.copy(roleHotspots = checked)) }
+        )
     }
 }
 
@@ -153,6 +177,11 @@ private fun SwitchRow(title: String, caption: String, checked: Boolean, onChange
 @Composable
 private fun SettingsPreview() {
     AICodeScreeningTheme {
-        SettingsScreen(AnalysisSettings(), {}, {}, {})
+        SettingsScreen(
+            settings = AnalysisSettings(),
+            onSettingsChange = {},
+            onBack = {},
+            onSave = {}
+        )
     }
 }

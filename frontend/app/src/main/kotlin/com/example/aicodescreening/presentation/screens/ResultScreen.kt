@@ -42,6 +42,7 @@ import com.example.aicodescreening.presentation.components.PrimaryButton
 import com.example.aicodescreening.presentation.components.SectionHeading
 import com.example.aicodescreening.presentation.components.elevatedCard
 import com.example.aicodescreening.presentation.components.toneColors
+import com.example.aicodescreening.presentation.questionsWord
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Accent
 import com.example.aicodescreening.presentation.theme.AccentContainer
@@ -251,17 +252,6 @@ private fun Metric(
     }
 }
 
-internal fun questionsWord(count: Int): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    return when {
-        mod100 in 11..14 -> "вопросов"
-        mod10 == 1 -> "вопрос"
-        mod10 in 2..4 -> "вопроса"
-        else -> "вопросов"
-    }
-}
-
 internal fun relativeTime(iso: String?): String? {
     val instant = iso?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
     val minutes = Duration.between(instant, Instant.now()).toMinutes().coerceAtLeast(0)
@@ -277,6 +267,17 @@ internal fun relativeTime(iso: String?): String? {
 @Composable
 private fun ResultPreview() {
     AICodeScreeningTheme {
-        ResultScreen(SampleData.completed, {}, {}, {}, {}, {}, {}, {}, {}, {})
+        ResultScreen(
+            analysis = SampleData.completed,
+            onBack = {},
+            onSearch = {},
+            onPlaces = {},
+            onComplexPlaces = {},
+            onQuestions = {},
+            onStructure = {},
+            onSkills = {},
+            onExportPdf = {},
+            onNewAnalysis = {}
+        )
     }
 }

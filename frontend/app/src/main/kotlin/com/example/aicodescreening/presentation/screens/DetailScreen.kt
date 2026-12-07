@@ -56,7 +56,12 @@ import com.example.aicodescreening.presentation.theme.PrimaryContainer
 import com.example.aicodescreening.presentation.theme.SurfaceContainer
 import com.example.aicodescreening.preview.SampleData
 
-private val tabs = listOf("Код", "Описание", "Вопросы", "Похожие")
+private enum class DetailTab(val title: String) {
+    CODE("Код"),
+    DESCRIPTION("Описание"),
+    QUESTIONS("Вопросы"),
+    SIMILAR("Похожие")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,7 +73,7 @@ fun DetailScreen(
     onCopied: (String) -> Unit
 ) {
     val result = analysis.result ?: return
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
 
@@ -104,18 +109,18 @@ fun DetailScreen(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                tabs.forEachIndexed { index, title ->
-                    val selected = index == tab
+                DetailTab.entries.forEachIndexed { index, tab ->
+                    val selected = index == selectedTabIndex
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .clickable(role = Role.Tab) { tab = index },
+                            .clickable(role = Role.Tab) { selectedTabIndex = index },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             Text(
-                                title,
+                                text = tab.title,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (selected) Primary else OnSurfaceVariant
                             )
@@ -130,14 +135,25 @@ fun DetailScreen(
                 }
             }
 
-            when (tab) {
-                0 -> CodeBlock(hotspot.code, hotspot.language) {
-                    clipboard.setText(AnnotatedString(hotspot.code.joinToString("\n") { it.text }))
+            val selectedTab = DetailTab.entries.getOrElse(selectedTabIndex) { DetailTab.SIMILAR }
+            when (selectedTab) {
+                DetailTab.CODE -> CodeBlock(code = hotspot.code, language = hotspot.language) {
+                    val codeText = hotspot.code.joinToString("\n") { line -> line.text }
+                    clipboard.setText(AnnotatedString(codeText))
                     onCopied("Код скопирован")
                 }
-                1 -> DescriptionTab(hotspot)
-                2 -> QuestionsTab(result.questions.filter { it.hotspotId == hotspot.id }.map { it.text })
-                else -> SimilarTab(result.hotspots.filter { it.id != hotspot.id && it.topics.intersect(hotspot.topics.toSet()).isNotEmpty() }, onOpenHotspot)
+                DetailTab.DESCRIPTION -> DescriptionTab(hotspot)
+                DetailTab.QUESTIONS -> {
+                    val questions = result.questions.filter { question -> question.hotspotId == hotspot.id }
+                    QuestionsTab(questions.map { question -> question.text })
+                }
+                DetailTab.SIMILAR -> {
+                    val topics = hotspot.topics.toSet()
+                    val similar = result.hotspots.filter { candidate ->
+                        candidate.id != hotspot.id && candidate.topics.any { topic -> topic in topics }
+                    }
+                    SimilarTab(similar, onOpenHotspot)
+                }
             }
 
             // Почему это важно для роли.
@@ -229,6 +245,12 @@ private fun SimilarTab(similar: List<Hotspot>, onOpen: (Hotspot) -> Unit) {
 @Composable
 private fun DetailPreview() {
     AICodeScreeningTheme {
-        DetailScreen(SampleData.completed, SampleData.hotspots.first(), {}, {}, {})
+        DetailScreen(
+            analysis = SampleData.completed,
+            hotspot = SampleData.hotspots.first(),
+            onBack = {},
+            onOpenHotspot = {},
+            onCopied = {}
+        )
     }
 }

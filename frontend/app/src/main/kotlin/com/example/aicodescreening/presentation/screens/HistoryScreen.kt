@@ -140,11 +140,22 @@ private fun formatDate(iso: String): String? = runCatching {
 @Composable
 private fun HistoryPreview() {
     AICodeScreeningTheme {
+        val report = HistoryItem(
+            id = "1",
+            repository = "alexdev/shop-android",
+            shortSha = "3f9c2ab",
+            role = "Android-разработчик",
+            level = Level.MIDDLE,
+            createdAt = "2026-11-19T10:00:00Z",
+            confirmedSkills = 5,
+            totalSkills = 8,
+            notesCount = 2
+        )
         HistoryScreen(
-            listOf(
-                HistoryItem("1", "alexdev/shop-android", "3f9c2ab", "Android-разработчик", Level.MIDDLE, "2026-11-19T10:00:00Z", 5, 8, 2)
-            ),
-            {}, {}, {}
+            items = listOf(report),
+            onBack = {},
+            onOpen = {},
+            onDelete = {}
         )
     }
 }

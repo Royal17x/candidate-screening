@@ -43,8 +43,11 @@ import com.example.aicodescreening.presentation.components.EmptyState
 import com.example.aicodescreening.presentation.components.IconTile
 import com.example.aicodescreening.presentation.components.MetadataChip
 import com.example.aicodescreening.presentation.components.RoleChip
+import com.example.aicodescreening.presentation.components.appTextFieldColors
 import com.example.aicodescreening.presentation.components.complexityColors
 import com.example.aicodescreening.presentation.components.elevatedCard
+import com.example.aicodescreening.presentation.placesWord
+import com.example.aicodescreening.presentation.roleDirection
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.MonoSmall
@@ -73,19 +76,7 @@ fun PlacesScreen(
     var searchVisible by rememberSaveable { mutableStateOf(startWithSearch) }
     var query by rememberSaveable { mutableStateOf("") }
 
-    val visible = result.hotspots
-        .filter {
-            when (filter) {
-                PlacesFilter.ALL -> true
-                PlacesFilter.ROLE -> it.roleRelevance >= 80
-                PlacesFilter.COMPLEX -> it.complexity == Complexity.HIGH
-            }
-        }
-        .filter {
-            query.isBlank() || it.title.contains(query, true) || it.path.contains(query, true) ||
-                it.description.contains(query, true)
-        }
-        .let { list -> if (filter == PlacesFilter.ROLE) list.sortedByDescending { it.roleRelevance } else list }
+    val visible = visibleHotspots(result.hotspots, filter, query)
 
     Column(Modifier.fillMaxSize().background(Background)) {
         AppTopBar(
@@ -134,7 +125,7 @@ fun PlacesScreen(
                         placeholder = { Text("Название, файл или тема") },
                         singleLine = true,
                         leadingIcon = { DrawableIcon(R.drawable.ic_search, 24.dp, tint = OnSurfaceVariant) },
-                        colors = fieldColors(),
+                        colors = appTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -219,14 +210,23 @@ private fun HotspotCard(hotspot: Hotspot, onClick: () -> Unit) {
     }
 }
 
-internal fun placesWord(count: Int): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    return when {
-        mod100 in 11..14 -> "участков"
-        mod10 == 1 -> "участок"
-        mod10 in 2..4 -> "участка"
-        else -> "участков"
+private fun visibleHotspots(hotspots: List<Hotspot>, filter: PlacesFilter, query: String): List<Hotspot> {
+    val matches = hotspots.filter { hotspot ->
+        val matchesFilter = when (filter) {
+            PlacesFilter.ALL -> true
+            PlacesFilter.ROLE -> hotspot.roleRelevance >= 80
+            PlacesFilter.COMPLEX -> hotspot.complexity == Complexity.HIGH
+        }
+        val matchesSearch = query.isBlank() ||
+            hotspot.title.contains(query, ignoreCase = true) ||
+            hotspot.path.contains(query, ignoreCase = true) ||
+            hotspot.description.contains(query, ignoreCase = true)
+        matchesFilter && matchesSearch
+    }
+    return if (filter == PlacesFilter.ROLE) {
+        matches.sortedByDescending { it.roleRelevance }
+    } else {
+        matches
     }
 }
 
@@ -234,6 +234,12 @@ internal fun placesWord(count: Int): String {
 @Composable
 private fun PlacesPreview() {
     AICodeScreeningTheme {
-        PlacesScreen(SampleData.completed, PlacesFilter.ALL, false, {}, {})
+        PlacesScreen(
+            analysis = SampleData.completed,
+            initialFilter = PlacesFilter.ALL,
+            startWithSearch = false,
+            onBack = {},
+            onOpen = {}
+        )
     }
 }

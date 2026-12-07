@@ -49,6 +49,8 @@ import com.example.aicodescreening.presentation.components.DrawableIcon
 import com.example.aicodescreening.presentation.components.EmptyState
 import com.example.aicodescreening.presentation.components.MetadataChip
 import com.example.aicodescreening.presentation.components.OutlinedPillButton
+import com.example.aicodescreening.presentation.components.appTextFieldColors
+import com.example.aicodescreening.presentation.questionsWord
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.OnPrimary
@@ -79,13 +81,20 @@ fun QuestionsScreen(
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var editingNote by rememberSaveable { mutableStateOf<String?>(null) }
-    val answered = result.questions.count { notes[it.id]?.mark?.let { m -> m != AnswerMark.NONE } == true }
+    val answered = result.questions.count { question ->
+        val mark = notes[question.id]?.mark
+        mark != null && mark != AnswerMark.NONE
+    }
 
     val categories = result.questions.groupingBy { it.category }.eachCount()
         .entries.sortedByDescending { it.value }
-    val visible = result.questions
-        .filter { category == null || it.category == category }
-        .filter { query.isBlank() || it.text.contains(query, true) || it.file.contains(query, true) }
+    val visible = result.questions.filter { question ->
+        val matchesCategory = category == null || question.category == category
+        val matchesSearch = query.isBlank() ||
+            question.text.contains(query, ignoreCase = true) ||
+            question.file.contains(query, ignoreCase = true)
+        matchesCategory && matchesSearch
+    }
 
     Column(Modifier.fillMaxSize().background(Background)) {
         AppTopBar(
@@ -137,7 +146,7 @@ fun QuestionsScreen(
                         onValueChange = { query = it },
                         placeholder = { Text("Текст вопроса или файл") },
                         singleLine = true,
-                        colors = fieldColors(),
+                        colors = appTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -198,7 +207,7 @@ private fun NoteDialog(question: Question, initial: String, onDismiss: () -> Uni
                 onValueChange = { text = it },
                 placeholder = { Text("Что ответил кандидат") },
                 minLines = 3,
-                colors = fieldColors(),
+                colors = appTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
         },
@@ -295,5 +304,14 @@ private fun QuestionCard(
 @Preview(widthDp = 412, heightDp = 915)
 @Composable
 private fun QuestionsPreview() {
-    AICodeScreeningTheme { QuestionsScreen(SampleData.completed, onBack = {}, notes = emptyMap(), onNoteChange = { _, _ -> }, onOpenHotspot = {}, onCopied = {}) }
+    AICodeScreeningTheme {
+        QuestionsScreen(
+            analysis = SampleData.completed,
+            onBack = {},
+            notes = emptyMap(),
+            onNoteChange = { _, _ -> },
+            onOpenHotspot = {},
+            onCopied = {}
+        )
+    }
 }

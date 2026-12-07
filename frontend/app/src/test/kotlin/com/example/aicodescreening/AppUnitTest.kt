@@ -1,8 +1,8 @@
 package com.example.aicodescreening
 
-import com.example.aicodescreening.presentation.screens.placesWord
-import com.example.aicodescreening.presentation.screens.questionsWord
-import com.example.aicodescreening.presentation.screens.roleDirection
+import com.example.aicodescreening.presentation.placesWord
+import com.example.aicodescreening.presentation.questionsWord
+import com.example.aicodescreening.presentation.roleDirection
 import com.example.aicodescreening.repositoryanalysis.RepositoryUrlValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

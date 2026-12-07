@@ -12,10 +12,9 @@ import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
 import com.example.aicodescreening.model.QuestionNote
-import com.example.aicodescreening.model.RepositoryInfo
-import com.example.aicodescreening.model.Stage
-import com.example.aicodescreening.model.StageState
 import com.example.aicodescreening.pdf.PdfReportWriter
+import com.example.aicodescreening.presentation.navigation.Screen
+import com.example.aicodescreening.presentation.navigation.Tab
 import com.example.aicodescreening.presentation.screens.PlacesFilter
 import com.example.aicodescreening.repositoryanalysis.AnalysisEngine
 import com.example.aicodescreening.repositoryanalysis.AnalysisFailure
@@ -23,6 +22,7 @@ import com.example.aicodescreening.repositoryanalysis.AnthropicAnalysisClient
 import com.example.aicodescreening.repositoryanalysis.HeuristicOnlyClient
 import com.example.aicodescreening.repositoryanalysis.RepositoryUrlValidator
 import com.example.aicodescreening.repositoryanalysis.github.GitHubRestClient
+import com.example.aicodescreening.repositoryanalysis.runningAnalysis
 import com.example.aicodescreening.storage.AppPreferences
 import com.example.aicodescreening.storage.HistoryItem
 import com.example.aicodescreening.storage.HistoryRecord
@@ -36,49 +36,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Экраны приложения. */
-sealed interface Screen {
-    data object Onboarding : Screen
-    data object NewAnalysis : Screen
-    data object Progress : Screen
-    data object Result : Screen
-    data object Places : Screen
-    data class Detail(val hotspotId: String) : Screen
-    data object Questions : Screen
-    data object Structure : Screen
-    data object Settings : Screen
-    data object Skills : Screen
-    data class SkillDetail(val skillId: String) : Screen
-    data object History : Screen
-}
-
-/** Вкладки нижней навигации. */
-enum class Tab { Analysis, Places, Questions, Settings }
-
 /** Ошибка запуска, которую показываем под полем ссылки на экране «Новый анализ». */
 data class StartProblem(val message: String, val example: String? = null)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
 
-    // Этап 1: анализ выполняется на устройстве — GitHub REST API + эвристики,
-    // а при наличии ключа в local.properties вывод уточняет языковая модель.
-    private val engine = AnalysisEngine(
-        github = GitHubRestClient(io = Dispatchers.IO, token = BuildConfig.GITHUB_TOKEN.ifBlank { null }),
-        insights = if (BuildConfig.LLM_API_KEY.isNotBlank()) {
-            AnthropicAnalysisClient(BuildConfig.LLM_API_KEY, BuildConfig.LLM_MODEL, Dispatchers.IO)
-        } else {
-            HeuristicOnlyClient
-        }
-    )
+    private val engine = createAnalysisEngine()
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
 
-    var backStack by mutableStateOf(
+    private var backStack by mutableStateOf(
         if (prefs.onboardingDone) listOf<Screen>(Screen.NewAnalysis) else listOf(Screen.Onboarding)
     )
-        private set
 
     var settings by mutableStateOf(prefs.settings)
         private set
@@ -139,6 +110,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         selectTab(Tab.Places)
     }
 
+    fun selectBottomTab(tab: Tab) {
+        if (tab == Tab.Places) openPlaces() else selectTab(tab)
+    }
+
     fun showMessage(text: String) {
         message = text
     }
@@ -182,25 +157,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         prefs.lastRepositoryUrl = repositoryUrl.trim()
         prefs.settings = settings
 
-        analysisJob?.cancel()
-        analysis = placeholder(owner, name)
+        val requestedSettings = settings
+        cancelAnalysisJob()
+        analysis = runningAnalysis(owner, name, requestedSettings)
         notes = emptyMap()
-        showProgress()
+        backStack = beforeAnalysisScreens() + Screen.Progress
         analysisJob = viewModelScope.launch {
-            try {
-                val finished = engine.analyze(owner, name, settings) { analysis = it }
-                analysis = finished
-                if (finished.status == AnalysisStatus.COMPLETED) {
-                    persist()
-                    showResult()
-                }
-            } catch (e: AnalysisFailure) {
-                returnToForm(StartProblem(e.message ?: "Анализ не удался"))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                returnToForm(StartProblem("Не удалось завершить анализ: ${e.message ?: e::class.simpleName}"))
+            runAnalysis(owner, name, requestedSettings)
+        }
+    }
+
+    private suspend fun runAnalysis(owner: String, name: String, requestedSettings: AnalysisSettings) {
+        try {
+            val finished = engine.analyze(owner, name, requestedSettings) { analysis = it }
+            analysis = finished
+            if (finished.status == AnalysisStatus.COMPLETED) {
+                persist()
+                backStack = beforeAnalysisScreens() + Screen.Result
             }
+        } catch (e: AnalysisFailure) {
+            returnToForm(StartProblem(e.message ?: "Анализ не удался"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            returnToForm(StartProblem("Не удалось завершить анализ: ${e.message ?: e::class.simpleName}"))
         }
     }
 
@@ -224,7 +204,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 refreshHistory()
                 return@launch
             }
-            analysisJob?.cancel()
+            cancelAnalysisJob()
             analysis = record.analysis
             notes = record.notes
             backStack = backStack.takeWhile { it != Screen.History && it != Screen.Result } + Screen.Result
@@ -283,53 +263,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Кнопка «Отменить анализ» и системная «Назад» на экране загрузки. */
     fun cancelAndReturn() {
-        analysisJob?.cancel()
-        analysisJob = null
+        cancelAnalysisJob()
         backStack = backStack.takeWhile { it != Screen.Progress }.ifEmpty { listOf(Screen.NewAnalysis) }
     }
 
     fun newAnalysis() {
-        analysisJob?.cancel()
-        backStack = backStack.takeWhile { it != Screen.Result && it != Screen.Progress }
-            .ifEmpty { listOf(Screen.NewAnalysis) }
-            .let { if (it.last() == Screen.NewAnalysis) it else it + Screen.NewAnalysis }
+        cancelAnalysisJob()
+        val previousScreens = beforeAnalysisScreens()
+        backStack = if (previousScreens.lastOrNull() == Screen.NewAnalysis) {
+            previousScreens
+        } else {
+            previousScreens + Screen.NewAnalysis
+        }
     }
 
     private fun returnToForm(problem: StartProblem) {
         startProblem = problem
-        backStack = backStack.takeWhile { it != Screen.Progress && it != Screen.Result }
-            .ifEmpty { listOf(Screen.NewAnalysis) }
+        backStack = beforeAnalysisScreens().ifEmpty { listOf(Screen.NewAnalysis) }
     }
 
-    private fun showProgress() {
-        backStack = backStack.takeWhile { it != Screen.Result && it != Screen.Progress } + Screen.Progress
+    private fun cancelAnalysisJob() {
+        analysisJob?.cancel()
+        analysisJob = null
     }
 
-    private fun showResult() {
-        backStack = backStack.takeWhile { it != Screen.Result && it != Screen.Progress } + Screen.Result
-    }
+    private fun beforeAnalysisScreens(): List<Screen> =
+        backStack.takeWhile { it != Screen.Result && it != Screen.Progress }
 
-    /** Состояние экрана загрузки до первого ответа GitHub. */
-    private fun placeholder(owner: String, name: String) = Analysis(
-        id = "pending",
-        status = AnalysisStatus.RUNNING,
-        progress = 0,
-        filesTotal = 0,
-        filesProcessed = 0,
-        elapsedSeconds = 0,
-        repository = RepositoryInfo(owner, name, "https://github.com/$owner/$name", null, null),
-        role = settings.role,
-        level = settings.level,
-        stages = listOf(
-            Stage("clone", "Снимок коммита", "Зафиксируем коммит и скачаем код", StageState.ACTIVE),
-            Stage("structure", "Анализ структуры", "Определим модули, зависимости и стек", StageState.PENDING),
-            Stage("code", "Матрица навыков", "Сверим код с рубрикой роли", StageState.PENDING),
-            Stage("hotspots", "Поиск ключевых участков", "Сопоставим сложность и влияние", StageState.PENDING),
-            Stage("questions", "Формирование вопросов", "Создадим сценарий технического интервью", StageState.PENDING)
-        ),
-        liveInsight = null,
-        error = null,
-        result = null,
-        createdAt = ""
+}
+
+private fun createAnalysisEngine(): AnalysisEngine {
+    val githubToken = BuildConfig.GITHUB_TOKEN.ifBlank { null }
+    val modelKey = BuildConfig.LLM_API_KEY.ifBlank { null }
+    val modelClient = if (modelKey == null) {
+        HeuristicOnlyClient
+    } else {
+        AnthropicAnalysisClient(modelKey, BuildConfig.LLM_MODEL, Dispatchers.IO)
+    }
+    return AnalysisEngine(
+        github = GitHubRestClient(io = Dispatchers.IO, token = githubToken),
+        insights = modelClient
     )
 }
