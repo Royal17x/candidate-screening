@@ -8,6 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.aicodescreening.BuildConfig
+import com.example.aicodescreening.backend.BackendApi
+import com.example.aicodescreening.backend.BackendFailure
+import com.example.aicodescreening.backend.ServerAnalysisEngine
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
@@ -20,6 +23,7 @@ import com.example.aicodescreening.repositoryanalysis.AnalysisEngine
 import com.example.aicodescreening.repositoryanalysis.AnalysisFailure
 import com.example.aicodescreening.repositoryanalysis.AnthropicAnalysisClient
 import com.example.aicodescreening.repositoryanalysis.HeuristicOnlyClient
+import com.example.aicodescreening.repositoryanalysis.RepositoryAnalyzer
 import com.example.aicodescreening.repositoryanalysis.RepositoryUrlValidator
 import com.example.aicodescreening.repositoryanalysis.github.GitHubRestClient
 import com.example.aicodescreening.repositoryanalysis.runningAnalysis
@@ -31,6 +35,8 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -42,7 +48,7 @@ data class StartProblem(val message: String, val example: String? = null)
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
 
-    private val engine = createAnalysisEngine()
+    private val engine = createRepositoryAnalyzer()
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
@@ -171,15 +177,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val finished = engine.analyze(owner, name, requestedSettings) { analysis = it }
             analysis = finished
-            if (finished.status == AnalysisStatus.COMPLETED) {
-                persist()
-                backStack = beforeAnalysisScreens() + Screen.Result
+            when (finished.status) {
+                AnalysisStatus.COMPLETED -> {
+                    persist()
+                    backStack = beforeAnalysisScreens() + Screen.Result
+                }
+                AnalysisStatus.CANCELLED -> returnToForm(StartProblem("Сервер отменил анализ."))
+                else -> Unit
             }
         } catch (e: AnalysisFailure) {
             returnToForm(StartProblem(e.message ?: "Анализ не удался"))
+        } catch (e: BackendFailure) {
+            currentCoroutineContext().ensureActive()
+            returnToForm(StartProblem(e.message ?: "Ошибка сервера анализа"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             returnToForm(StartProblem("Не удалось завершить анализ: ${e.message ?: e::class.simpleName}"))
         }
     }
@@ -292,7 +306,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
 }
 
-private fun createAnalysisEngine(): AnalysisEngine {
+private fun createRepositoryAnalyzer(): RepositoryAnalyzer {
+    val backendUrl = BuildConfig.BACKEND_URL
+    if (backendUrl.isNotBlank()) {
+        return ServerAnalysisEngine(BackendApi(backendUrl))
+    }
     val githubToken = BuildConfig.GITHUB_TOKEN.ifBlank { null }
     val modelKey = BuildConfig.LLM_API_KEY.ifBlank { null }
     val modelClient = if (modelKey == null) {
@@ -300,8 +318,9 @@ private fun createAnalysisEngine(): AnalysisEngine {
     } else {
         AnthropicAnalysisClient(modelKey, BuildConfig.LLM_MODEL, Dispatchers.IO)
     }
-    return AnalysisEngine(
+    val localEngine = AnalysisEngine(
         github = GitHubRestClient(io = Dispatchers.IO, token = githubToken),
         insights = modelClient
     )
+    return RepositoryAnalyzer(localEngine::analyze)
 }

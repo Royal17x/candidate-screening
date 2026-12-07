@@ -52,6 +52,7 @@ import com.example.aicodescreening.presentation.theme.OnSuccessContainer
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
 import com.example.aicodescreening.presentation.theme.OnWarningContainer
+import com.example.aicodescreening.presentation.theme.WarningContainer
 import com.example.aicodescreening.presentation.theme.OutlineVariant
 import com.example.aicodescreening.presentation.theme.Primary
 import com.example.aicodescreening.presentation.theme.PrimaryContainer
@@ -120,7 +121,11 @@ fun ResultScreen(
                             color = OnSurfaceVariant
                         )
                     }
-                    MetadataChip("Готово", SuccessContainer, OnSuccessContainer)
+                    if (result.isPartial) {
+                        MetadataChip("Частично", WarningContainer, OnWarningContainer)
+                    } else {
+                        MetadataChip("Готово", SuccessContainer, OnSuccessContainer)
+                    }
                 }
                 if (result.technologies.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -148,7 +153,9 @@ fun ResultScreen(
             }
 
             // Матрица навыков по рубрике роли.
-            SkillsSummary(result.skills, result.rubricVersion, onSkills)
+            if (result.skillsAvailable) {
+                SkillsSummary(result.skills, result.rubricVersion, onSkills)
+            }
 
             // Краткое резюме.
             Column(
@@ -163,6 +170,9 @@ fun ResultScreen(
                     Text("Краткое резюме", style = MaterialTheme.typography.titleMedium, color = Accent)
                 }
                 Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
+                for (warning in result.warnings) {
+                    Text(warning, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                }
                 if (result.signals.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         result.signals.forEach { signal ->

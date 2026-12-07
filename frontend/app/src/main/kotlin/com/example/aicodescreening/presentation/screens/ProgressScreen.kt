@@ -142,8 +142,14 @@ private fun OverallProgress(analysis: Analysis) {
             Text("${analysis.progress}%", style = NumberLarge, color = Primary)
         }
         WavyProgress(progress)
+        val elapsed = formatElapsed(analysis.elapsedSeconds)
+        val caption = if (analysis.filesTotal > 0) {
+            "Исследовано ${analysis.filesProcessed} из ${analysis.filesTotal} файлов · $elapsed"
+        } else {
+            "Прошло $elapsed"
+        }
         Text(
-            "Исследовано ${analysis.filesProcessed} из ${analysis.filesTotal.takeIf { it > 0 } ?: "…"} файлов · ${formatElapsed(analysis.elapsedSeconds)}",
+            caption,
             style = MaterialTheme.typography.bodySmall,
             color = OnPrimaryContainer
         )

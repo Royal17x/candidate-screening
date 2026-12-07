@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -35,6 +36,25 @@ android {
             "LLM_MODEL",
             "\"${localProperties.getProperty("llm.model") ?: "claude-sonnet-5-5"}\""
         )
+
+        val configuredBackend = localProperties.getProperty("backend.url").orEmpty().trim().trimEnd('/')
+        if (configuredBackend.isNotEmpty()) {
+            val url = URI(configuredBackend)
+            val localEmulator = url.scheme == "http" && url.host == "10.0.2.2"
+            require(
+                url.host != null && url.userInfo == null && url.query == null &&
+                    url.fragment == null && (url.scheme == "https" || localEmulator)
+            ) {
+                "backend.url must be an HTTPS URL or an HTTP URL for the local Android emulator (10.0.2.2)."
+            }
+        }
+        val backendUrl = URI(configuredBackend).toASCIIString()
+        buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        if (backendUrl.startsWith("http://")) {
+            buildTypes.named("release") {
+                buildConfigField("String", "BACKEND_URL", "\"\"")
+            }
+        }
     }
 
     buildTypes {

@@ -1,5 +1,8 @@
 package com.example.aicodescreening.presentation.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,8 +18,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.aicodescreening.BuildConfig
 import com.example.aicodescreening.presentation.AppViewModel
 import com.example.aicodescreening.presentation.components.BottomNavBar
 import com.example.aicodescreening.presentation.screens.DetailScreen
@@ -89,7 +95,7 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             problem = vm.startProblem,
             onBack = if (vm.canGoBack) back else null,
             onHistory = vm::openHistory,
-            onStart = vm::startAnalysis
+            onStart = rememberStartAnalysis(vm)
         )
 
         Screen.Progress -> if (analysis != null) {
@@ -181,5 +187,30 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             onBack = if (vm.canGoBack) back else null,
             onSave = vm::saveSettings
         )
+    }
+}
+
+@Composable
+private fun rememberStartAnalysis(vm: AppViewModel): () -> Unit {
+    if (Build.VERSION.SDK_INT < 37 || !BuildConfig.BACKEND_URL.startsWith("http://")) {
+        return vm::startAnalysis
+    }
+
+    val context = LocalContext.current
+    val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && vm.currentScreen == Screen.NewAnalysis) {
+            vm.startAnalysis()
+        } else if (!granted) {
+            vm.showMessage("Разрешите доступ к локальной сети для подключения к серверу.")
+        }
+    }
+
+    return {
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            vm.startAnalysis()
+        } else {
+            requestPermission.launch(permission)
+        }
     }
 }

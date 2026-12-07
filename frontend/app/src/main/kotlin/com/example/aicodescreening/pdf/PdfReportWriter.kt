@@ -52,7 +52,7 @@ class PdfReportWriter {
         try {
             writeHeader(writer, analysis, result.rubricVersion)
             writeSummary(writer, result)
-            writeSkills(writer, result.skills, analysis.repository)
+            if (result.skillsAvailable) writeSkills(writer, result.skills, analysis.repository)
             writeQuestions(writer, result.questions, notes)
             writeHotspots(writer, result.hotspots)
         } finally {
@@ -73,7 +73,8 @@ class PdfReportWriter {
             ).joinToString(" · "),
             smallPaint
         )
-        writer.text("Роль: ${analysis.role} · уровень ${analysis.level.title} · рубрика $rubricVersion", smallPaint)
+        val rubric = rubricVersion.takeIf { it.isNotBlank() }?.let { " · рубрика $it" }.orEmpty()
+        writer.text("Роль: ${analysis.role} · уровень ${analysis.level.title}$rubric", smallPaint)
         writer.text(repo.url, linkPaint, after = 10f)
         writer.text(
             "Отчёт — подсказка для интервьюера, а не решение о кандидате. Все строки кода взяты из указанного коммита.",
@@ -85,7 +86,9 @@ class PdfReportWriter {
     private fun writeSummary(writer: PageFlow, result: AnalysisResult) {
         writer.text("Резюме", headingPaint, after = 4f)
         writer.text(result.summary, bodyPaint)
-        writer.text(result.levelFit, bodyPaint)
+        if (result.isPartial) writer.text("Частичный отчёт", mutedPaint)
+        for (warning in result.warnings) writer.text(warning, mutedPaint)
+        if (result.levelFit.isNotBlank()) writer.text(result.levelFit, bodyPaint)
         if (result.technologies.isNotEmpty()) writer.text("Стек: ${result.technologies.joinToString(", ")}", bodyPaint)
         writer.space(12f)
     }

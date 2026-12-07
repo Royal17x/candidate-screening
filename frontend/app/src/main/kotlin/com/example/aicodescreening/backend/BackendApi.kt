@@ -1,0 +1,119 @@
+package com.example.aicodescreening.backend
+
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+
+internal class BackendFailure(
+    message: String,
+    val httpStatus: Int? = null,
+    val errorCode: String? = null
+) : Exception(message)
+
+/** HTTP-контракт Ktor. Все операции с сетью выполняются вне главного потока. */
+internal class BackendApi(private val baseUrl: String) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    suspend fun createSession(): BackendSession = request("POST", "/v1/sessions")
+
+    suspend fun startAnalysis(
+        session: BackendSession,
+        key: UUID,
+        analysis: CreateBackendAnalysis
+    ): BackendAnalysisCreated = request(
+        method = "POST",
+        path = "/v1/analyses",
+        session = session,
+        body = json.encodeToString(analysis),
+        idempotencyKey = key
+    )
+
+    suspend fun status(session: BackendSession, id: UUID): BackendAnalysisStatus =
+        request("GET", "/v1/analyses/$id", session)
+
+    suspend fun report(session: BackendSession, id: UUID): BackendAnalysisReport =
+        request("GET", "/v1/analyses/$id/report", session)
+
+    suspend fun tree(session: BackendSession, id: UUID, cursor: String?): BackendAnalysisTree {
+        val page = cursor?.let { "&cursor=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        return request("GET", "/v1/analyses/$id/tree?limit=500$page", session)
+    }
+
+    suspend fun cancel(session: BackendSession, id: UUID) {
+        request<BackendAnalysisStatus>("POST", "/v1/analyses/$id/cancel", session)
+    }
+
+    private suspend inline fun <reified Response> request(
+        method: String,
+        path: String,
+        session: BackendSession? = null,
+        body: String? = null,
+        idempotencyKey: UUID? = null
+    ): Response = withContext(Dispatchers.IO) {
+        try {
+            val response = exchange(method, path, session, body, idempotencyKey)
+            json.decodeFromString<Response>(response)
+        } catch (_: IOException) {
+            throw BackendFailure(
+                "Не удалось связаться с сервером анализа. Проверьте подключение и адрес сервера.",
+                errorCode = "NETWORK_ERROR"
+            )
+        } catch (_: SerializationException) {
+            throw BackendFailure("Сервер анализа вернул ответ в неподдерживаемом формате.")
+        }
+    }
+
+    private fun exchange(
+        method: String,
+        path: String,
+        session: BackendSession?,
+        body: String?,
+        idempotencyKey: UUID?
+    ): String {
+        val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = method
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("Accept", "application/json")
+            session?.let { connection.setRequestProperty("Authorization", "Bearer ${it.sessionToken}") }
+            idempotencyKey?.let { connection.setRequestProperty("Idempotency-Key", it.toString()) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val errorBody = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                throw responseError(status, errorBody)
+            }
+            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun responseError(status: Int, body: String?): BackendFailure {
+        val error = body?.let { response ->
+            try {
+                json.decodeFromString<BackendError>(response)
+            } catch (_: SerializationException) {
+                null
+            }
+        }
+        val message = error?.fieldErrors?.firstOrNull()?.message ?: error?.message
+        return BackendFailure(message ?: "Сервер анализа вернул ошибку HTTP $status.", status, error?.code)
+    }
+}

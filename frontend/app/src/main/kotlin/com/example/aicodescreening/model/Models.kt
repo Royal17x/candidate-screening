@@ -174,7 +174,10 @@ data class AnalysisResult(
     val questions: List<Question>,
     val estimatedInterviewMinutes: Int,
     val entries: List<Entry>,
-    val usedLanguageModel: Boolean
+    val usedLanguageModel: Boolean,
+    val skillsAvailable: Boolean = true,
+    val isPartial: Boolean = false,
+    val warnings: List<String> = emptyList()
 )
 
 @Serializable
