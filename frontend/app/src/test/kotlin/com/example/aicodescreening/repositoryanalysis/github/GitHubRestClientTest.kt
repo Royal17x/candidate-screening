@@ -32,7 +32,7 @@ class GitHubRestClientTest {
                 snapshot.texts
             )
             assertFalse(snapshot.truncated)
-            assertEquals(listOf(treeUrl, zipUrl), requests.map { it.url })
+            assertEquals(listOf(Request(treeUrl, "Bearer test-token"), Request(zipUrl, null)), requests)
         }
     }
 
@@ -146,7 +146,7 @@ class GitHubRestClientTest {
         server.start()
         try {
             val url = "http://127.0.0.1:${server.address.port}"
-            check(GitHubRestClient(Dispatchers.IO, "test-token", baseUrl = url, rawBaseUrl = url), requests)
+            check(GitHubRestClient(Dispatchers.IO, "test-token", baseUrl = url, rawBaseUrl = url, archiveBaseUrl = url), requests)
         } finally {
             server.stop(0)
         }
@@ -188,5 +188,5 @@ class GitHubRestClientTest {
     private val pythonSource = "print('hello')"
     private val webManifest = """{"dependencies":{"react":"19.0.0"}}"""
     private val treeUrl = "/repos/owner/repo/git/trees/abc123?recursive=1"
-    private val zipUrl = "/repos/owner/repo/zipball/abc123"
+    private val zipUrl = "/owner/repo/zip/abc123"
 }

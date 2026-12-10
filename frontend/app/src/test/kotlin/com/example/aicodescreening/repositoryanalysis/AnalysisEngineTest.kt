@@ -134,6 +134,35 @@ class AnalysisEngineTest {
     }
 
     @Test
+    fun reusesCompleteSnapshotOnlyWhileTheCommitIsUnchanged() = runTest {
+        val source = FakeGitHub(sampleFiles, sha)
+        var currentSha = sha
+        val downloads = mutableListOf<String>()
+        val github = object : GitHubSource by source {
+            override suspend fun latestCommit(owner: String, name: String, branch: String): String = currentSha
+
+            override suspend fun snapshot(
+                owner: String, name: String, sha: String, limits: SnapshotLimits, onProgress: (Long) -> Unit
+            ): RepositorySnapshot {
+                downloads += sha
+                return source.snapshot(owner, name, sha, limits, onProgress)
+            }
+        }
+        val engine = AnalysisEngine(github)
+
+        engine.analyze("alexdev", "shop-android", settings) {}
+        val repeat = engine.analyze("alexdev", "shop-android", settings.copy(level = Level.SENIOR)) {}
+        assertEquals(listOf(sha), downloads)
+        assertEquals(Level.SENIOR, repeat.level)
+        assertEquals(sha, repeat.repository.commitSha)
+
+        currentSha = "0".repeat(40)
+        val updated = engine.analyze("alexdev", "shop-android", settings) {}
+        assertEquals(listOf(sha, currentSha), downloads)
+        assertEquals(currentSha, updated.repository.commitSha)
+    }
+
+    @Test
     fun fullStackReportUsesEvidenceFromBothWebAndPython() = runTest {
         val files = mapOf(
             "web/package.json" to """{"dependencies":{"react":"19.0.0"}}""",

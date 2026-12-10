@@ -20,9 +20,37 @@ internal object SkillEvaluator {
 
     suspend fun evaluate(rubric: Rubric, files: Map<String, String>): List<SkillAssessment> {
         val sources = files.filterKeys { path -> RepositoryHeuristics.isCodeFile(path) }
-        val linesByPath = sources.mapValues { (_, content) -> sourceLines(content) }
+        val criteria = rubric.skills.flatMap { it.criteria }
+        val (testCriteria, sourceCriteria) = criteria.partition { it.testsOnly }
+        val bestMatches = mutableMapOf<Criterion, EvidenceMatch>()
+        for ((path, content) in sources) {
+            currentCoroutineContext().ensureActive()
+            val applicable = if (RepositoryHeuristics.isTestFile(path)) testCriteria else sourceCriteria
+            if (applicable.isEmpty()) continue
+
+            val lines = sourceLines(content)
+            val counts = IntArray(applicable.size)
+            val firstMatches = IntArray(applicable.size) { -1 }
+            for ((lineIndex, line) in lines.withIndex()) {
+                if (line.isBlank() || FileInspector.isComment(line)) continue
+                for (criterionIndex in applicable.indices) {
+                    if (applicable[criterionIndex].pattern.containsMatchIn(line)) {
+                        if (counts[criterionIndex] == 0) firstMatches[criterionIndex] = lineIndex
+                        counts[criterionIndex]++
+                    }
+                }
+            }
+            for ((index, criterion) in applicable.withIndex()) {
+                if (counts[index] > (bestMatches[criterion]?.count ?: 0)) {
+                    bestMatches[criterion] = EvidenceMatch(path, lines, firstMatches[index], counts[index])
+                }
+            }
+        }
+
         return rubric.skills.map { skill ->
-            val evidence = skill.criteria.mapNotNull { criterion -> findEvidence(criterion, linesByPath) }
+            val evidence = skill.criteria.mapNotNull { criterion ->
+                bestMatches[criterion]?.let { match -> buildEvidence(criterion, match) }
+            }
             val (status, reason) = when {
                 evidence.isEmpty() -> SkillStatus.INSUFFICIENT to insufficientReason(skill, sources.size)
                 evidence.size >= 2 || skill.criteria.size == 1 ->
@@ -49,26 +77,14 @@ internal object SkillEvaluator {
         return "В $filesCount файлах с кодом не найдено признаков: $missing. Это не нулевая оценка — уточните навык на интервью."
     }
 
-    private suspend fun findEvidence(criterion: Criterion, files: Map<String, List<String>>): Evidence? {
-        // Предпочитаем основной код тестам (кроме тестовых критериев) и файлы с большим числом совпадений.
-        var bestMatch: EvidenceMatch? = null
-        for ((path, lines) in files) {
-            currentCoroutineContext().ensureActive()
-            if (RepositoryHeuristics.isTestFile(path) != criterion.testsOnly) continue
-            val hits = lines.indices.filter { index ->
-                val line = lines[index]
-                !FileInspector.isComment(line) && criterion.pattern.containsMatchIn(line)
-            }
-            if (hits.size > (bestMatch?.hits?.size ?: 0)) {
-                bestMatch = EvidenceMatch(path, lines, hits)
-            }
-        }
-
-        val (path, lines, hits) = bestMatch ?: return null
-        val center = hits.first()
+    private fun buildEvidence(criterion: Criterion, match: EvidenceMatch): Evidence {
+        val (path, lines, center) = match
         val start = (center - CONTEXT_LINES).coerceAtLeast(0)
         val end = (center + CONTEXT_LINES).coerceAtMost(lines.lastIndex)
-        val code = codeSnippet(lines, start..end) { index -> index in hits }
+        val code = codeSnippet(lines, start..end) { index ->
+            val line = lines[index]
+            !FileInspector.isComment(line) && criterion.pattern.containsMatchIn(line)
+        }
         val fileName = path.substringAfterLast('/')
         return Evidence(
             criterion = criterion.title,
@@ -84,6 +100,7 @@ internal object SkillEvaluator {
     private data class EvidenceMatch(
         val path: String,
         val lines: List<String>,
-        val hits: List<Int>
+        val firstLine: Int,
+        val count: Int
     )
 }

@@ -1,6 +1,7 @@
 package com.example.aicodescreening.repositoryanalysis.github
 
 import com.example.aicodescreening.model.Entry
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
@@ -87,7 +88,8 @@ class GitHubRestClient(
     private val io: CoroutineDispatcher,
     private val token: String? = null,
     private val baseUrl: String = "https://api.github.com",
-    private val rawBaseUrl: String = "https://raw.githubusercontent.com"
+    private val rawBaseUrl: String = "https://raw.githubusercontent.com",
+    private val archiveBaseUrl: String = "https://codeload.github.com"
 ) : GitHubSource {
 
     override suspend fun repository(owner: String, name: String): RepositoryInfo {
@@ -131,13 +133,17 @@ class GitHubRestClient(
         val tree = RepositoryTree.parse(body)
         // Размер репозитория учитывает историю. У текущего снимка может быть компактный архив.
         if (tree.fitsArchiveBudget(limits.maxDownloadBytes)) {
-            val archive = downloadArchive("$repositoryPath/zipball/$sha", limits, onProgress)
+            val archive = downloadArchive("/${encode(owner)}/${encode(name)}/zip/${encode(sha)}", limits, onProgress)
             if (archive != null) tree.completeSnapshotFrom(archive)?.let { return it }
         }
         return tree.read(limits, onProgress) { path, size ->
             val encodedPath = path.split('/').joinToString("/") { encode(it) }
             try {
-                request("/${encode(owner)}/${encode(name)}/${encode(sha)}/$encodedPath", raw = true) { stream ->
+                request(
+                    "/${encode(owner)}/${encode(name)}/${encode(sha)}/$encodedPath",
+                    host = rawBaseUrl,
+                    apiRequest = false
+                ) { stream ->
                     // Дерево фиксирует точный размер Git-объекта. Не считываем большие ответы для LFS-файлов.
                     stream.readAtMost(size)?.takeIf { it.size == size }
                 }
@@ -153,13 +159,15 @@ class GitHubRestClient(
         limits: SnapshotLimits,
         onProgress: (Long) -> Unit
     ): RepositorySnapshot? = try {
-        request(path, readTimeoutMs = 120_000) { stream ->
-            val monitoredStream = CountingStream(stream, limits.maxDownloadBytes, onProgress)
+        request(path, readTimeoutMs = 120_000, host = archiveBaseUrl, apiRequest = false) { stream ->
+            val monitoredStream = CountingStream(BufferedInputStream(stream, 64 * 1024), limits.maxDownloadBytes, onProgress)
             ZipInputStream(monitoredStream).use { archive -> RepositoryArchive.read(archive, limits) }
         }
     } catch (error: GitHubException) {
-        if (error.failure != GitHubFailure.TOO_LARGE) throw error
-        null
+        when (error.failure) {
+            GitHubFailure.TOO_LARGE, GitHubFailure.NOT_ACCESSIBLE, GitHubFailure.UNAVAILABLE -> null
+            else -> throw error
+        }
     }
 
     private suspend fun requestJson(path: String): JSONObject {
@@ -170,17 +178,16 @@ class GitHubRestClient(
     private suspend fun <T> request(
         path: String,
         readTimeoutMs: Int = 30_000,
-        raw: Boolean = false,
+        host: String = baseUrl,
+        apiRequest: Boolean = true,
         read: suspend (InputStream) -> T
     ): T = withContext(io) {
         val connection = try {
-            val host = if (raw) rawBaseUrl else baseUrl
             (URL(host + path).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = readTimeoutMs
-                // zipball отвечает 302 на codeload.github.com. Для исходников нужен точный Git-объект.
-                instanceFollowRedirects = !raw
-                if (!raw) {
+                instanceFollowRedirects = apiRequest
+                if (apiRequest) {
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                     if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
@@ -196,7 +203,7 @@ class GitHubRestClient(
             throw when {
                 status == 429 || (status == 403 && remaining == "0") ->
                     GitHubException(GitHubFailure.RATE_LIMITED, "Превышен лимит запросов GitHub")
-                (raw && status in 300..399) || status == 403 || status == 404 || status == 409 || status == 451 ->
+                (!apiRequest && status in 300..399) || status == 403 || status == 404 || status == 409 || status == 451 ->
                     GitHubException(GitHubFailure.NOT_ACCESSIBLE, "Репозиторий недоступен")
                 else -> GitHubException(GitHubFailure.UNAVAILABLE, "GitHub ответил $status")
             }

@@ -23,6 +23,10 @@ import com.example.aicodescreening.repositoryanalysis.skills.SkillEvaluator
 import java.time.Instant
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -40,6 +44,10 @@ class AnalysisEngine(
     private val now: () -> Instant = Instant::now,
     private val limits: SnapshotLimits = SnapshotLimits()
 ) {
+    @Volatile
+    private var lastSnapshot: CachedSnapshot? = null
+    private val inspectionDispatcher = Dispatchers.Default.limitedParallelism(4)
+
     suspend fun analyze(
         owner: String,
         name: String,
@@ -186,12 +194,22 @@ class AnalysisEngine(
                 )
             ).withStage(AnalysisStep.SNAPSHOT, StageState.ACTIVE, "Скачиваем коммит $shortSha ветки $branch")
         }
-        val snapshot = github.call {
-            snapshot(owner, name, commitSha, limits, progress::onBytesDownloaded)
+        val cached = lastSnapshot?.takeIf { it.owner == owner && it.name == name && it.sha == commitSha }
+        val snapshot = if (cached != null) {
+            cached.snapshot
+        } else {
+            lastSnapshot = null
+            github.call { snapshot(owner, name, commitSha, limits, progress::onBytesDownloaded) }.also {
+                currentCoroutineContext().ensureActive()
+                if (!it.truncated) lastSnapshot = CachedSnapshot(owner, name, commitSha, it)
+            }
         }
         progress.update {
             it.copy(progress = 22)
-                .withStage(AnalysisStep.SNAPSHOT, StageState.DONE, "Снимок коммита $shortSha получен")
+                .withStage(
+                    AnalysisStep.SNAPSHOT, StageState.DONE,
+                    if (cached == null) "Снимок коммита $shortSha получен" else "Коммит $shortSha уже загружен"
+                )
                 .withStage(AnalysisStep.STRUCTURE, StageState.ACTIVE)
         }
         return snapshot
@@ -213,27 +231,27 @@ class AnalysisEngine(
         heuristics: RepositoryHeuristics,
         insight: String?,
         progress: Progress
-    ): List<RepositoryHeuristics.ScoredFile> {
+    ): List<RepositoryHeuristics.ScoredFile> = coroutineScope {
         val scored = mutableListOf<RepositoryHeuristics.ScoredFile>()
-        val updateEvery = maxOf(1, sources.size / 50)
-        for ((index, source) in sources.entries.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            val metrics = FileInspector.inspect(source.key, source.value)
-            heuristics.score(metrics)?.let { scored += it }
-
-            val inspected = index + 1
-            if (inspected % updateEvery == 0 || inspected == sources.size) {
-                val share = inspected.toDouble() / sources.size
-                progress.update { current ->
-                    current.copy(
-                        progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
-                        filesProcessed = inspected,
-                        liveInsight = if (inspected >= maxOf(3, sources.size / 3)) insight else current.liveInsight
-                    )
+        var inspected = 0
+        for (batch in sources.entries.chunked(32)) {
+            val results = batch.map { (path, content) ->
+                async(inspectionDispatcher) {
+                    heuristics.score(FileInspector.inspect(path, content))
                 }
+            }.awaitAll()
+            scored += results.filterNotNull()
+            inspected += batch.size
+            val share = inspected.toDouble() / sources.size
+            progress.update { current ->
+                current.copy(
+                    progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
+                    filesProcessed = inspected,
+                    liveInsight = if (inspected >= maxOf(3, sources.size / 3)) insight else current.liveInsight
+                )
             }
         }
-        return scored
+        scored
     }
 
     private suspend fun tryEnrichment(request: InsightRequest): InsightResult? {
@@ -324,6 +342,13 @@ class AnalysisEngine(
         val remaining = (maxEntries - sources.size).coerceAtLeast(0)
         return (sources + rest.sortedBy { it.path.count { c -> c == '/' } }.take(remaining)).sortedBy { it.path }
     }
+
+    private data class CachedSnapshot(
+        val owner: String,
+        val name: String,
+        val sha: String,
+        val snapshot: RepositorySnapshot
+    )
 
     private class Progress(
         initial: Analysis,

@@ -6,20 +6,14 @@ import com.example.aicodescreening.model.CodeLine
 internal data class FileMetrics(
     val path: String,
     val codeLines: Int,
-    val commentLines: Int,
     val maxNesting: Int,
     val branches: Int,
-    val functions: Int,
-    val documentedFunctions: Int,
     /** Сколько строк содержит ключевые слова каждой темы. */
     val topicHits: Map<String, Int>
-) {
-    val commentRatio: Double
-        get() = if (codeLines + commentLines == 0) 0.0 else commentLines.toDouble() / (codeLines + commentLines)
-}
+)
 
 internal object FileInspector {
-    private val commentStart = Regex("^\\s*(//|#(?!include|!)|/\\*|\\*|<!--|--|\"\"\"|''')")
+    private val commentPrefixes = listOf("//", "/*", "*", "<!--", "--", "\"\"\"", "'''")
     private val branchPattern = Regex("\\b(if|else if|elif|when|switch|case|catch|for|while)\\b|&&|\\|\\||\\?\\s*[^:.]")
     private val functionPattern = Regex(
         "\\b(fun|function|def|func|fn)\\s+[A-Za-z_]|" +
@@ -34,33 +28,24 @@ internal object FileInspector {
     fun inspect(path: String, content: String): FileMetrics {
         val lines = sourceLines(content)
         var code = 0
-        var comments = 0
         var depth = 0
         var maxDepth = 0
         var branches = 0
-        var functions = 0
-        var documented = 0
-        var previousWasComment = false
         val hits = HashMap<String, Int>()
         val topics = Topics.forFile(path)
-        val indentUnit = detectIndent(lines)
         val usesBraces = content.count { it == '{' } > lines.size / 20
+        val indentUnit = if (usesBraces) 0 else detectIndent(lines)
 
         for (line in lines) {
             val trimmed = line.trim()
-            if (trimmed.isEmpty()) {
-                previousWasComment = false
-                continue
-            }
-            val isComment = isComment(line)
-            if (isComment) {
-                comments++
-            } else {
+            if (trimmed.isEmpty()) continue
+            if (!isComment(trimmed)) {
                 code++
                 branches += branchPattern.findAll(trimmed).count()
-                if (functionPattern.containsMatchIn(trimmed)) {
-                    functions++
-                    if (previousWasComment) documented++
+                for (topic in topics) {
+                    if (topic.keywords.containsMatchIn(trimmed)) {
+                        hits[topic.key] = (hits[topic.key] ?: 0) + 1
+                    }
                 }
             }
 
@@ -74,14 +59,6 @@ internal object FileInspector {
                 if (level > maxDepth) maxDepth = level
             }
 
-            if (!isComment) {
-                for (topic in topics) {
-                    if (topic.keywords.containsMatchIn(trimmed)) {
-                        hits[topic.key] = (hits[topic.key] ?: 0) + 1
-                    }
-                }
-            }
-            previousWasComment = isComment
         }
 
         val lowerPath = path.lowercase()
@@ -95,16 +72,17 @@ internal object FileInspector {
         return FileMetrics(
             path = path,
             codeLines = code,
-            commentLines = comments,
             maxNesting = maxDepth,
             branches = branches,
-            functions = functions,
-            documentedFunctions = documented,
             topicHits = hits
         )
     }
 
-    fun isComment(line: String): Boolean = commentStart.containsMatchIn(line)
+    fun isComment(line: String): Boolean {
+        val text = line.trimStart()
+        if (text.startsWith('#')) return !text.startsWith("#include") && !text.startsWith("#!")
+        return commentPrefixes.any { prefix -> text.startsWith(prefix) }
+    }
 
     private fun detectIndent(lines: List<String>): Int {
         val indents = lines.asSequence()
@@ -129,7 +107,7 @@ internal object FileInspector {
 
         var highlightedLines = 0
         val snippet = codeSnippet(lines, start until end) { index ->
-            val isComment = commentStart.containsMatchIn(lines[index])
+            val isComment = isComment(lines[index])
             val shouldHighlight = matches[index] && !isComment && highlightedLines < 3
             if (shouldHighlight) highlightedLines++
             shouldHighlight
