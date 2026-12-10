@@ -57,6 +57,7 @@ import com.example.aicodescreening.presentation.theme.SurfaceContainer
 import com.example.aicodescreening.presentation.theme.WarningContainer
 import com.example.aicodescreening.preview.SampleData
 
+@Composable
 internal fun skillStatusColors(status: SkillStatus): Pair<Color, Color> = when (status) {
     SkillStatus.CONFIRMED -> SuccessContainer to OnSuccessContainer
     SkillStatus.DISCUSS -> WarningContainer to OnWarningContainer

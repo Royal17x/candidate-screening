@@ -4,6 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.aicodescreening.presentation.AppViewModel
 import com.example.aicodescreening.presentation.navigation.AppRoot
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 
@@ -12,8 +17,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AICodeScreeningTheme {
-                AppRoot()
+            val vm: AppViewModel = viewModel()
+            val darkTheme = vm.themeMode.usesDarkColors(isSystemInDarkTheme())
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            AICodeScreeningTheme(darkTheme = darkTheme) {
+                AppRoot(vm)
             }
         }
     }

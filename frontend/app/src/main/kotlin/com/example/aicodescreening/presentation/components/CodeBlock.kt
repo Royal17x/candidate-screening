@@ -68,7 +68,7 @@ private fun CodeBlockHeader(language: String, onCopy: () -> Unit) {
             .padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DrawableIcon(R.drawable.ic_file_code_2, 16.dp)
+        DrawableIcon(R.drawable.ic_file_code_2, 16.dp, tint = CodeMuted)
         Text(
             text = language.uppercase(),
             style = MonoSmall,

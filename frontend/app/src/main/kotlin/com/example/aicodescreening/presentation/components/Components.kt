@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.example.aicodescreening.model.Complexity
 import com.example.aicodescreening.model.Tone
 import com.example.aicodescreening.presentation.theme.CardShadow
+import com.example.aicodescreening.presentation.theme.DefaultIconTint
 import com.example.aicodescreening.presentation.theme.OnPrimary
 import com.example.aicodescreening.presentation.theme.OnPrimaryContainer
 import com.example.aicodescreening.presentation.theme.OnSuccessContainer
@@ -53,13 +54,14 @@ import com.example.aicodescreening.presentation.theme.WarningContainer
 val CardShape = RoundedCornerShape(16.dp)
 
 /** Карточка с мягкой тенью из макета (0 6 18 rgba(44,32,80,0.07)). */
+@Composable
 fun Modifier.elevatedCard(shape: Shape = CardShape): Modifier =
     this
         .shadow(elevation = 6.dp, shape = shape, ambientColor = CardShadow, spotColor = CardShadow)
         .background(Surface, shape)
 
 @Composable
-fun DrawableIcon(@DrawableRes id: Int, size: Dp, modifier: Modifier = Modifier, tint: Color? = null) {
+fun DrawableIcon(@DrawableRes id: Int, size: Dp, modifier: Modifier = Modifier, tint: Color? = DefaultIconTint) {
     if (tint == null) {
         Image(painter = painterResource(id), contentDescription = null, modifier = modifier.size(size))
     } else {
@@ -81,12 +83,14 @@ fun MetadataChip(text: String, container: Color, content: Color, modifier: Modif
     }
 }
 
+@Composable
 fun toneColors(tone: Tone): Pair<Color, Color> = when (tone) {
     Tone.POSITIVE -> SuccessContainer to OnSuccessContainer
     Tone.WARNING -> WarningContainer to OnWarningContainer
     Tone.NEUTRAL -> SurfaceContainer to OnSurfaceVariant
 }
 
+@Composable
 fun complexityColors(complexity: Complexity): Pair<Color, Color> = when (complexity) {
     Complexity.HIGH -> WarningContainer to OnWarningContainer
     else -> SurfaceContainer to OnSurfaceVariant
@@ -165,7 +169,7 @@ fun IconTile(
     size: Dp = 40.dp,
     iconSize: Dp = 22.dp,
     corner: Dp = 12.dp,
-    tint: Color? = null
+    tint: Color? = DefaultIconTint
 ) {
     Box(
         modifier = modifier

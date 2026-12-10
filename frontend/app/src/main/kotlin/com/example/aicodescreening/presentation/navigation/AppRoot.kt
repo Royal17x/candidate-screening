@@ -25,6 +25,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.aicodescreening.BuildConfig
 import com.example.aicodescreening.presentation.AppViewModel
 import com.example.aicodescreening.presentation.components.BottomNavBar
+import com.example.aicodescreening.presentation.screens.AboutScreen
 import com.example.aicodescreening.presentation.screens.DetailScreen
 import com.example.aicodescreening.presentation.screens.HistoryScreen
 import com.example.aicodescreening.presentation.screens.NewAnalysisScreen
@@ -32,6 +33,7 @@ import com.example.aicodescreening.presentation.screens.OnboardingScreen
 import com.example.aicodescreening.presentation.screens.PlacesFilter
 import com.example.aicodescreening.presentation.screens.PlacesScreen
 import com.example.aicodescreening.presentation.screens.ProgressScreen
+import com.example.aicodescreening.presentation.screens.PrivacyScreen
 import com.example.aicodescreening.presentation.screens.QuestionsScreen
 import com.example.aicodescreening.presentation.screens.ResultScreen
 import com.example.aicodescreening.presentation.screens.SettingsScreen
@@ -95,8 +97,18 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             problem = vm.startProblem,
             onBack = if (vm.canGoBack) back else null,
             onHistory = vm::openHistory,
+            onInformation = { vm.navigate(Screen.About) },
             onStart = rememberStartAnalysis(vm)
         )
+
+        Screen.About -> AboutScreen(
+            themeMode = vm.themeMode,
+            onThemeChange = vm::updateThemeMode,
+            onPrivacy = { vm.navigate(Screen.Privacy) },
+            onBack = back
+        )
+
+        Screen.Privacy -> PrivacyScreen(onBack = back)
 
         Screen.Progress -> if (analysis != null) {
             ProgressScreen(analysis, onBack = back, onCancel = vm::cancelAndReturn, startedAt = vm.analysisStartedAt)

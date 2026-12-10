@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -37,6 +36,7 @@ import com.example.aicodescreening.presentation.components.TitleWithCaption
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Accent
 import com.example.aicodescreening.presentation.theme.Background
+import com.example.aicodescreening.presentation.theme.HeroGradientCenter
 import com.example.aicodescreening.presentation.theme.HeroGradientEdge
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
@@ -125,7 +125,7 @@ private fun HeroIllustration() {
             .fillMaxWidth()
             .height(244.dp)
             .background(
-                Brush.radialGradient(listOf(Color.White, HeroGradientEdge), radius = 520f),
+                Brush.radialGradient(listOf(HeroGradientCenter, HeroGradientEdge), radius = 520f),
                 RoundedCornerShape(28.dp)
             ),
         contentAlignment = Alignment.Center
@@ -137,7 +137,7 @@ private fun HeroIllustration() {
                 .background(Primary, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            DrawableIcon(R.drawable.ic_logo, 78.dp)
+            DrawableIcon(R.drawable.ic_logo, 78.dp, tint = null)
         }
         Box(
             modifier = Modifier

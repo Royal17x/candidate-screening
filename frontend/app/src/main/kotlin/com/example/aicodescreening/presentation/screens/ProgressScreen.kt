@@ -33,7 +33,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -57,6 +56,7 @@ import com.example.aicodescreening.presentation.theme.AccentContainer
 import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.NumberLarge
 import com.example.aicodescreening.presentation.theme.OnPrimaryContainer
+import com.example.aicodescreening.presentation.theme.OnPrimary
 import com.example.aicodescreening.presentation.theme.OnSuccessContainer
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
@@ -134,7 +134,7 @@ private fun OverallProgress(analysis: Analysis, startedAt: TimeMark?) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconTile(R.drawable.ic_github, Primary, size = 48.dp, iconSize = 26.dp, corner = 16.dp)
+            IconTile(R.drawable.ic_github, Primary, size = 48.dp, iconSize = 26.dp, corner = 16.dp, tint = OnPrimary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     analysis.repository.name,
@@ -169,6 +169,8 @@ private fun OverallProgress(analysis: Analysis, startedAt: TimeMark?) {
 /** Волнистый линейный индикатор M3 (как в макете): волна — пройденная часть, справа трек и точка. */
 @Composable
 private fun WavyProgress(progress: Float) {
+    val activeColor = Primary
+    val trackColor = SecondaryContainer
     val phase by rememberInfiniteTransition(label = "wave").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -196,19 +198,19 @@ private fun WavyProgress(progress: Float) {
                 path.lineTo(x, y)
                 x += 2f
             }
-            drawPath(path, Primary, style = Stroke(width = thickness, cap = StrokeCap.Round))
+            drawPath(path, activeColor, style = Stroke(width = thickness, cap = StrokeCap.Round))
         }
         val trackStart = (activeEnd + gap + thickness / 2).coerceAtMost(size.width - thickness / 2)
         if (trackStart < size.width - thickness / 2) {
             drawLine(
-                color = SecondaryContainer,
+                color = trackColor,
                 start = Offset(trackStart, centerY),
                 end = Offset(size.width - thickness / 2, centerY),
                 strokeWidth = thickness,
                 cap = StrokeCap.Round
             )
         }
-        drawCircle(Primary, radius = 2.dp.toPx(), center = Offset(size.width - thickness / 2, centerY))
+        drawCircle(activeColor, radius = 2.dp.toPx(), center = Offset(size.width - thickness / 2, centerY))
     }
 }
 
@@ -233,10 +235,10 @@ private fun StageRow(stage: Stage) {
             contentAlignment = Alignment.Center
         ) {
             when (stage.state) {
-                StageState.DONE -> DrawableIcon(R.drawable.ic_completed, 22.dp)
+                StageState.DONE -> DrawableIcon(R.drawable.ic_completed, 22.dp, tint = OnSuccessContainer)
                 StageState.ACTIVE -> CircularProgressIndicator(
                     color = Primary,
-                    trackColor = Color.White.copy(alpha = 0.5f),
+                    trackColor = OnPrimaryContainer.copy(alpha = 0.24f),
                     strokeWidth = 4.dp,
                     modifier = Modifier.size(28.dp)
                 )

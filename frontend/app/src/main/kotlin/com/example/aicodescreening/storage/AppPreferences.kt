@@ -6,6 +6,7 @@ import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Roles
+import com.example.aicodescreening.model.ThemeMode
 
 /** Локальные настройки: пройден ли онбординг, последняя ссылка и параметры анализа. */
 class AppPreferences(context: Context) {
@@ -18,6 +19,13 @@ class AppPreferences(context: Context) {
     var lastRepositoryUrl: String
         get() = prefs.getString(KEY_REPO, "").orEmpty()
         set(value) = prefs.edit { putString(KEY_REPO, value) }
+
+    var themeMode: ThemeMode
+        get() {
+            val saved = prefs.getString(KEY_THEME, null)
+            return ThemeMode.entries.firstOrNull { it.name == saved } ?: ThemeMode.SYSTEM
+        }
+        set(value) = prefs.edit { putString(KEY_THEME, value.name) }
 
     var settings: AnalysisSettings
         get() = AnalysisSettings(
@@ -44,5 +52,6 @@ class AppPreferences(context: Context) {
     private companion object {
         const val KEY_ONBOARDING = "onboarding_done"
         const val KEY_REPO = "last_repository"
+        const val KEY_THEME = "theme_mode"
     }
 }

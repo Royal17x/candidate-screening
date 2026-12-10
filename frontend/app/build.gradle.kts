@@ -37,6 +37,24 @@ android {
             "\"${localProperties.getProperty("llm.model") ?: "claude-sonnet-5-5"}\""
         )
 
+        val privacyPolicyUrl = localProperties.getProperty("privacy.policyUrl").orEmpty().trim()
+        if (privacyPolicyUrl.isNotEmpty()) {
+            val url = URI(privacyPolicyUrl)
+            require(url.scheme == "https" && url.host != null && url.userInfo == null) {
+                "privacy.policyUrl must be a public HTTPS URL."
+            }
+        }
+        val privacyFields = mapOf(
+            "PRIVACY_POLICY_URL" to privacyPolicyUrl,
+            "PRIVACY_OPERATOR" to localProperties.getProperty("privacy.operator").orEmpty().trim(),
+            "PRIVACY_CONTACT" to localProperties.getProperty("privacy.contact").orEmpty().trim()
+        )
+        for ((key, value) in privacyFields) {
+            require('\r' !in value && '\n' !in value) { "$key must fit on one line." }
+            val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+            buildConfigField("String", key, "\"$escaped\"")
+        }
+
         val configuredBackend = localProperties.getProperty("backend.url").orEmpty().trim().trimEnd('/')
         if (configuredBackend.isNotEmpty()) {
             val url = URI(configuredBackend)

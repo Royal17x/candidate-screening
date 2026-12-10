@@ -11,16 +11,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
@@ -44,6 +51,7 @@ import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.ErrorColor
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
+import com.example.aicodescreening.presentation.theme.OnSecondaryContainer
 import com.example.aicodescreening.presentation.theme.SecondaryContainer
 import com.example.aicodescreening.presentation.theme.SurfaceContainerLow
 
@@ -56,6 +64,7 @@ fun NewAnalysisScreen(
     problem: StartProblem?,
     onBack: (() -> Unit)?,
     onHistory: () -> Unit,
+    onInformation: () -> Unit,
     onStart: () -> Unit
 ) {
     Column(
@@ -156,6 +165,26 @@ fun NewAnalysisScreen(
                 )
             }
         }
+        IconButton(
+            onClick = onInformation,
+            modifier = Modifier
+                .align(Alignment.End)
+                .padding(end = 12.dp, bottom = 8.dp)
+                .semantics { contentDescription = "О приложении" }
+        ) {
+            Box(
+                modifier = Modifier.size(32.dp).background(SecondaryContainer, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "i",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OnSecondaryContainer
+                )
+            }
+        }
     }
 }
 
@@ -201,6 +230,7 @@ private fun NewAnalysisPreview() {
             problem = null,
             onBack = {},
             onHistory = {},
+            onInformation = {},
             onStart = {}
         )
     }

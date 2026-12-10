@@ -15,6 +15,7 @@ import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.ThemeMode
 import com.example.aicodescreening.pdf.PdfReportWriter
 import com.example.aicodescreening.presentation.navigation.Screen
 import com.example.aicodescreening.presentation.navigation.Tab
@@ -61,6 +62,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     var settings by mutableStateOf(prefs.settings)
+        private set
+    var themeMode by mutableStateOf(prefs.themeMode)
         private set
     var repositoryUrl by mutableStateOf(prefs.lastRepositoryUrl)
         private set
@@ -147,6 +150,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(value: AnalysisSettings) {
         settings = value
+    }
+
+    fun updateThemeMode(value: ThemeMode) {
+        themeMode = value
+        prefs.themeMode = value
     }
 
     fun saveSettings() {
