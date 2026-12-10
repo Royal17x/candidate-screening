@@ -39,6 +39,7 @@ import com.example.aicodescreening.presentation.screens.ResultScreen
 import com.example.aicodescreening.presentation.screens.SettingsScreen
 import com.example.aicodescreening.presentation.screens.SkillDetailScreen
 import com.example.aicodescreening.presentation.screens.SkillsScreen
+import com.example.aicodescreening.presentation.screens.TermsScreen
 import com.example.aicodescreening.presentation.screens.StructureScreen
 import com.example.aicodescreening.presentation.theme.Background
 
@@ -105,10 +106,13 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             themeMode = vm.themeMode,
             onThemeChange = vm::updateThemeMode,
             onPrivacy = { vm.navigate(Screen.Privacy) },
+            onTerms = { vm.navigate(Screen.Terms) },
             onBack = back
         )
 
         Screen.Privacy -> PrivacyScreen(onBack = back)
+
+        Screen.Terms -> TermsScreen(onBack = back)
 
         Screen.Progress -> if (analysis != null) {
             ProgressScreen(analysis, onBack = back, onCancel = vm::cancelAndReturn, startedAt = vm.analysisStartedAt)

@@ -37,15 +37,19 @@ android {
             "\"${localProperties.getProperty("llm.model") ?: "claude-sonnet-5-5"}\""
         )
 
-        val privacyPolicyUrl = localProperties.getProperty("privacy.policyUrl").orEmpty().trim()
-        if (privacyPolicyUrl.isNotEmpty()) {
-            val url = URI(privacyPolicyUrl)
-            require(url.scheme == "https" && url.host != null && url.userInfo == null) {
-                "privacy.policyUrl must be a public HTTPS URL."
+        fun documentUrl(property: String): String {
+            val value = localProperties.getProperty(property).orEmpty().trim()
+            if (value.isNotEmpty()) {
+                val url = URI(value)
+                require(url.scheme == "https" && url.host != null && url.userInfo == null) {
+                    "$property must be a public HTTPS URL."
+                }
             }
+            return value
         }
         val privacyFields = mapOf(
-            "PRIVACY_POLICY_URL" to privacyPolicyUrl,
+            "PRIVACY_POLICY_URL" to documentUrl("privacy.policyUrl"),
+            "TERMS_URL" to documentUrl("terms.url"),
             "PRIVACY_OPERATOR" to localProperties.getProperty("privacy.operator").orEmpty().trim(),
             "PRIVACY_CONTACT" to localProperties.getProperty("privacy.contact").orEmpty().trim()
         )

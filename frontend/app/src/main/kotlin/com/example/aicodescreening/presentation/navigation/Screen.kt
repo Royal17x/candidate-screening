@@ -5,6 +5,7 @@ sealed interface Screen {
     data object NewAnalysis : Screen
     data object About : Screen
     data object Privacy : Screen
+    data object Terms : Screen
     data object Progress : Screen
     data object Result : Screen
     data object Places : Screen

@@ -22,17 +22,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import com.example.aicodescreening.BuildConfig
-import com.example.aicodescreening.R
 import com.example.aicodescreening.model.ThemeMode
 import com.example.aicodescreening.presentation.components.AppTopBar
-import com.example.aicodescreening.presentation.components.OutlinedPillButton
 import com.example.aicodescreening.presentation.components.SectionHeading
 import com.example.aicodescreening.presentation.components.elevatedCard
 import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
+import com.example.aicodescreening.presentation.theme.Primary
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -40,10 +45,16 @@ fun AboutScreen(
     themeMode: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
     onPrivacy: () -> Unit,
+    onTerms: () -> Unit,
     onBack: () -> Unit
 ) {
     InformationPage("О приложении", onBack) {
         SectionHeading("AI Code Screening", "Версия ${BuildConfig.VERSION_NAME}")
+        DocumentText("Анализ публичных репозиториев GitHub и подготовка вопросов для технического интервью.")
+        Column {
+            DocumentLink("Политика конфиденциальности", BuildConfig.PRIVACY_POLICY_URL, onPrivacy)
+            DocumentLink("Пользовательское соглашение", BuildConfig.TERMS_URL, onTerms)
+        }
         Column(
             modifier = Modifier.fillMaxWidth().elevatedCard().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -59,57 +70,89 @@ fun AboutScreen(
                 }
             }
         }
-        OutlinedPillButton("Политика конфиденциальности", onClick = onPrivacy, icon = R.drawable.ic_file_text)
     }
 }
 
 @Composable
-fun PrivacyScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
+private fun DocumentLink(title: String, publicUrl: String, onOpenLocal: () -> Unit) {
     val uriHandler = LocalUriHandler.current
-    val blocks = remember(context) {
-        context.assets.open("privacy_policy_ru.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            .split("\n\n")
-            .map(String::trim)
-            .filter { it.isNotEmpty() && !it.startsWith("# ") }
-    }
-    InformationPage("Конфиденциальность", onBack) {
-        for (block in blocks) {
-            if (block.startsWith("## ")) {
-                PolicyHeading(block.removePrefix("## "))
-            } else {
-                PolicyText(block)
+    val link = LinkAnnotation.Clickable(
+        tag = title,
+        styles = TextLinkStyles(style = SpanStyle(color = Primary, textDecoration = TextDecoration.Underline))
+    ) {
+        if (publicUrl.isBlank()) {
+            onOpenLocal()
+        } else {
+            try {
+                uriHandler.openUri(publicUrl)
+            } catch (_: IllegalArgumentException) {
+                onOpenLocal()
             }
         }
+    }
+    Text(
+        text = buildAnnotatedString { withLink(link) { append(title) } },
+        modifier = Modifier.padding(vertical = 8.dp),
+        style = MaterialTheme.typography.bodyLarge
+    )
+}
+
+@Composable
+fun PrivacyScreen(onBack: () -> Unit) {
+    DocumentPage("Конфиденциальность", "privacy_policy_ru.md", onBack) {
         if (BuildConfig.BACKEND_URL.isNotBlank()) {
-            PolicyHeading("Серверный анализ")
-            PolicyText(
+            DocumentHeading("Серверный анализ")
+            DocumentText(
                 "Когда вы включаете серверный анализ, настроенный сервер получает ссылку на репозиторий, " +
                     "роль, уровень и параметры проверки. Приложение получает от сервера отчёт. " +
                     "Порядок хранения и удаления данных на сервере уточняется у оператора сборки."
             )
         }
         if (BuildConfig.LLM_API_KEY.isNotBlank()) {
-            PolicyHeading("Дополнение отчёта через Anthropic")
-            PolicyText(
+            DocumentHeading("Дополнение отчёта через Anthropic")
+            DocumentText(
                 "Если в сборке включено дополнение отчёта, Anthropic получает имя публичного репозитория, " +
                     "роль и уровень, найденные технологии, черновое резюме, выбранные фрагменты кода " +
                     "и выдержку из README, если выбран его анализ."
             )
         }
-        PolicyHeading("Разработчик и контакты")
-        if (BuildConfig.PRIVACY_OPERATOR.isNotBlank()) PolicyText(BuildConfig.PRIVACY_OPERATOR)
-        if (BuildConfig.PRIVACY_CONTACT.isNotBlank()) {
-            SelectionContainer { PolicyText(BuildConfig.PRIVACY_CONTACT) }
-        } else {
-            PolicyText("Контакт ответственного за обработку данных будет указан перед публикацией.")
+    }
+}
+
+@Composable
+fun TermsScreen(onBack: () -> Unit) {
+    DocumentPage("Соглашение", "terms_of_use_ru.md", onBack)
+}
+
+@Composable
+private fun DocumentPage(
+    title: String,
+    assetName: String,
+    onBack: () -> Unit,
+    additionalSections: @Composable () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val blocks = remember(context, assetName) {
+        context.assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            .split("\n\n")
+            .map(String::trim)
+            .filter { it.isNotEmpty() && !it.startsWith("# ") }
+    }
+    InformationPage(title, onBack) {
+        for (block in blocks) {
+            if (block.startsWith("## ")) {
+                DocumentHeading(block.removePrefix("## "))
+            } else {
+                DocumentText(block)
+            }
         }
-        if (BuildConfig.PRIVACY_POLICY_URL.isNotBlank()) {
-            OutlinedPillButton(
-                "Открыть в браузере",
-                onClick = { uriHandler.openUri(BuildConfig.PRIVACY_POLICY_URL) },
-                icon = R.drawable.ic_file_text
-            )
+        additionalSections()
+        DocumentHeading("Разработчик и контакты")
+        if (BuildConfig.PRIVACY_OPERATOR.isNotBlank()) DocumentText(BuildConfig.PRIVACY_OPERATOR)
+        if (BuildConfig.PRIVACY_CONTACT.isNotBlank()) {
+            SelectionContainer { DocumentText(BuildConfig.PRIVACY_CONTACT) }
+        } else {
+            DocumentText("Контакт разработчика будет указан перед публикацией.")
         }
     }
 }
@@ -129,11 +172,11 @@ private fun InformationPage(title: String, onBack: () -> Unit, content: @Composa
 }
 
 @Composable
-private fun PolicyHeading(text: String) {
+private fun DocumentHeading(text: String) {
     Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = OnSurface)
 }
 
 @Composable
-private fun PolicyText(text: String) {
+private fun DocumentText(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
 }
