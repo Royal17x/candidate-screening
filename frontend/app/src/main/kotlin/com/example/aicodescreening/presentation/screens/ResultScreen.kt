@@ -177,6 +177,9 @@ fun ResultScreen(
                     Text("Краткое резюме", style = MaterialTheme.typography.titleMedium, color = Accent)
                 }
                 Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
+                if (result.usedLanguageModel) {
+                    MetadataChip("Вопросы дополнены ИИ", SuccessContainer, OnSuccessContainer)
+                }
                 for (warning in result.warnings) {
                     Text(warning, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                 }

@@ -50,7 +50,8 @@ data class AnalysisSettings(
     val level: Level = Level.MIDDLE,
     val analyzeReadme: Boolean = true,
     val factors: AnalysisFactors = AnalysisFactors(),
-    val useKotlinServer: Boolean = false
+    val useKotlinServer: Boolean = false,
+    val useGigaChat: Boolean = false
 ) {
     val requestsKotlinServer: Boolean get() = useKotlinServer && Roles.supportsKotlinServer(role)
 }

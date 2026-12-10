@@ -27,6 +27,7 @@ import com.example.aicodescreening.presentation.AppViewModel
 import com.example.aicodescreening.presentation.components.BottomNavBar
 import com.example.aicodescreening.presentation.screens.AboutScreen
 import com.example.aicodescreening.presentation.screens.DetailScreen
+import com.example.aicodescreening.presentation.screens.GigaChatScreen
 import com.example.aicodescreening.presentation.screens.HistoryScreen
 import com.example.aicodescreening.presentation.screens.NewAnalysisScreen
 import com.example.aicodescreening.presentation.screens.OnboardingScreen
@@ -99,7 +100,8 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             onBack = if (vm.canGoBack) back else null,
             onHistory = vm::openHistory,
             onInformation = { vm.navigate(Screen.About) },
-            onStart = rememberStartAnalysis(vm)
+            onStart = rememberServerAction(vm, Screen.NewAnalysis, vm::startAnalysis),
+            onSettings = { vm.navigate(Screen.Settings) }
         )
 
         Screen.About -> AboutScreen(
@@ -201,32 +203,41 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             settings = vm.settings,
             onSettingsChange = vm::updateSettings,
             onBack = if (vm.canGoBack) back else null,
-            onSave = vm::saveSettings
+            onSave = vm::saveSettings,
+            onGigaChat = if (vm.hasServer) ({ vm.navigate(Screen.GigaChat) }) else null
+        )
+
+        Screen.GigaChat -> GigaChatScreen(
+            status = vm.gigaChatStatus,
+            checking = vm.isCheckingGigaChat,
+            enabled = vm.settings.useGigaChat,
+            onEnabledChange = vm::setGigaChatEnabled,
+            onCheck = rememberServerAction(vm, Screen.GigaChat, vm::checkGigaChat),
+            onBack = back
         )
     }
 }
 
 @Composable
-private fun rememberStartAnalysis(vm: AppViewModel): () -> Unit {
+private fun rememberServerAction(vm: AppViewModel, screen: Screen, action: () -> Unit): () -> Unit {
     if (Build.VERSION.SDK_INT < 37 || !BuildConfig.BACKEND_URL.startsWith("http://")) {
-        return vm::startAnalysis
+        return action
     }
 
     val context = LocalContext.current
     val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && vm.currentScreen == Screen.NewAnalysis) {
-            vm.startAnalysis()
+        if (granted && vm.currentScreen == screen) {
+            action()
         } else if (!granted) {
             vm.showMessage("Разрешите доступ к локальной сети для подключения к серверу.")
         }
     }
 
     return {
-        if (!vm.settings.requestsKotlinServer ||
-            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-        ) {
-            vm.startAnalysis()
+        val serverAction = screen != Screen.NewAnalysis || vm.settings.requestsKotlinServer
+        if (!serverAction || ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            action()
         } else {
             requestPermission.launch(permission)
         }
