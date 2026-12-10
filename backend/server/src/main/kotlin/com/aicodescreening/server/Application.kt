@@ -1,5 +1,9 @@
 package com.aicodescreening.server
 
+import com.aicodescreening.application.account.AccountService
+import com.aicodescreening.server.account.accountRateLimit
+import com.aicodescreening.server.account.accountRoutes
+
 import com.aicodescreening.application.analysis.AnalysisRepository
 import com.aicodescreening.application.analysis.AiAnalysisException
 import com.aicodescreening.application.analysis.GigaChatGateway
@@ -78,7 +82,8 @@ fun main() {
                 analysisRepository = analyses,
                 readFile = ReadAnalysisFile(analyses, sources, github),
                 githubConnections = connections,
-                gigaChat = ai as? GigaChatGateway
+                gigaChat = ai as? GigaChatGateway,
+                accounts = database.accounts(tokens)
             )
             launch {
                 while (isActive) {
@@ -119,7 +124,8 @@ fun Application.module(
     analysisRepository: AnalysisRepository? = null,
     readFile: ReadAnalysisFile? = null,
     githubConnections: GitHubConnections? = null,
-    gigaChat: GigaChatGateway? = null
+    gigaChat: GigaChatGateway? = null,
+    accounts: AccountService? = null
 ) {
     log.info("Настройка маршрутов приложения")
 
@@ -136,6 +142,10 @@ fun Application.module(
         }
         register(gigaChatLimit) {
             rateLimiter(limit = 6, refillPeriod = 1.minutes)
+            requestKey { call -> call.request.local.remoteAddress }
+        }
+        register(accountRateLimit) {
+            rateLimiter(limit = 12, refillPeriod = 5.minutes)
             requestKey { call -> call.request.local.remoteAddress }
         }
     }
@@ -195,6 +205,7 @@ fun Application.module(
             analysisRoutes(analysisRepository, readFile)
         }
         if (pluginOrNull(Authentication) != null) {
+            accounts?.let(::accountRoutes)
             githubConnectionRoutes(githubConnections)
             authenticate(SESSION_AUTH) {
                 rateLimit(gigaChatLimit) {

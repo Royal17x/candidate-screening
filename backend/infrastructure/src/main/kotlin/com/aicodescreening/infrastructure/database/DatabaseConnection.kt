@@ -1,5 +1,10 @@
 package com.aicodescreening.infrastructure.database
 
+import com.aicodescreening.application.account.AccountService
+import com.aicodescreening.application.session.SessionTokens
+import com.aicodescreening.infrastructure.account.Pbkdf2Passwords
+import com.aicodescreening.infrastructure.account.PostgresAccounts
+
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.flywaydb.core.Flyway
@@ -57,6 +62,8 @@ class DatabaseConnection(
     fun activeSessionRepository(): ActiveSessionRepository {
         return PostgresSessionRepository(database)
     }
+
+    fun accounts(tokens: SessionTokens): AccountService = AccountService(PostgresAccounts(database), Pbkdf2Passwords(), tokens)
 
     fun analysisRepository(): AnalysisRepository {
         return PostgresAnalysisRepository(database)
