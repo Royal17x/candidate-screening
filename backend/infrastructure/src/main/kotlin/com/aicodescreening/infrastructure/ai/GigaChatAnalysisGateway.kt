@@ -37,7 +37,8 @@ internal class GigaChatAnalysisGateway(
     private val reserve: suspend (Long) -> Boolean,
     private val http: HttpClient,
     private val oauth: URI = URI.create("https://ngw.devices.sberbank.ru:9443/api/v2/oauth"),
-    private val api: URI = URI.create("https://api.giga.chat/v1/")
+    private val api: URI = URI.create("https://api.giga.chat/v1/"),
+    private val recordUsage: suspend (Long) -> Unit = {}
 ) : GigaChatGateway {
     private val json = Json { ignoreUnknownKeys = true }
     private val tokenLock = Mutex()
@@ -65,6 +66,7 @@ internal class GigaChatAnalysisGateway(
                 )
             )
             val chat = authorized<ChatResponse>("chat/completions", timeoutSeconds = 28, body = body)
+            chat.usage?.total_tokens?.takeIf { it > 0 }?.let { recordUsage(it) }
             val choice = chat.choices.singleOrNull() ?: invalid()
             if (choice.finish_reason != "stop") invalid()
             val content = choice.message.content.trim().removePrefix("```json").removePrefix("```")
@@ -180,7 +182,8 @@ internal class GigaChatAnalysisGateway(
         val max_tokens: Int,
         val temperature: Double
     )
-    @Serializable private data class ChatResponse(val choices: List<Choice>)
+    @Serializable private data class ChatResponse(val choices: List<Choice>, val usage: Usage? = null)
+    @Serializable private data class Usage(val total_tokens: Long = 0)
     @Serializable private data class Choice(val message: Message, val finish_reason: String)
     @Serializable private data class Drafts(val questions: List<AiQuestionDraft>)
 

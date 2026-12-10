@@ -33,11 +33,18 @@ internal object AccountsTable : Table("accounts") {
     val avatar = varchar("avatar", 24)
     val terms = varchar("terms_version", 32)
     val acceptedAt = timestampWithTimeZone("accepted_at")
+    val recoveryHash = varchar("recovery_hash", 64).nullable()
     override val primaryKey = PrimaryKey(id)
 }
 
 internal class PostgresAccounts(private val database: Database) : AccountRepository {
-    override suspend fun register(credentials: AccountCredentials, terms: String, acceptedAt: Instant, session: Session) = query {
+    override suspend fun register(
+        credentials: AccountCredentials,
+        terms: String,
+        acceptedAt: Instant,
+        session: Session,
+        recoveryHash: String
+    ) = query {
         val account = credentials.account
         val inserted = AccountsTable.insertIgnore {
             it[id] = account.id
@@ -47,6 +54,7 @@ internal class PostgresAccounts(private val database: Database) : AccountReposit
             it[avatar] = account.avatar
             it[AccountsTable.terms] = terms
             it[AccountsTable.acceptedAt] = acceptedAt.atOffset(ZoneOffset.UTC)
+            it[AccountsTable.recoveryHash] = recoveryHash
         }.insertedCount == 1
         if (inserted) insertSession(account.id, session)
         inserted
@@ -100,6 +108,19 @@ internal class PostgresAccounts(private val database: Database) : AccountReposit
     override suspend fun deleteAccount(sessionId: UUID, passwordHash: String) = query {
         val accountId = accountId(sessionId) ?: return@query false
         AccountsTable.deleteWhere { (id eq accountId) and (AccountsTable.passwordHash eq passwordHash) } == 1
+    }
+
+    override suspend fun resetPassword(email: String, recoveryHash: String, passwordHash: String, newRecoveryHash: String) = query {
+        val current = AccountsTable.selectAll()
+            .where { (AccountsTable.email eq email) and (AccountsTable.recoveryHash eq recoveryHash) }
+            .forUpdate().singleOrNull() ?: return@query false
+        val accountId = current[AccountsTable.id]
+        AccountsTable.update({ AccountsTable.id eq accountId }) {
+            it[AccountsTable.passwordHash] = passwordHash
+            it[AccountsTable.recoveryHash] = newRecoveryHash
+        }
+        SessionsTable.update({ SessionsTable.accountId eq accountId }) { it[revoked] = true }
+        true
     }
 
     private fun accountId(sessionId: UUID): UUID? = SessionsTable.selectAll()

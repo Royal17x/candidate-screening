@@ -11,6 +11,8 @@ import com.aicodescreening.contracts.account.PasswordConfirmation
 import com.aicodescreening.contracts.account.ProfileRequest
 import com.aicodescreening.contracts.account.ProfileResponse
 import com.aicodescreening.contracts.account.RegisterRequest
+import com.aicodescreening.contracts.account.PasswordReset
+import com.aicodescreening.contracts.account.RecoveryResponse
 import com.aicodescreening.contracts.error.ApiError
 import com.aicodescreening.contracts.session.SessionResponse
 import com.aicodescreening.server.session.SESSION_AUTH
@@ -50,6 +52,12 @@ internal fun Route.accountRoutes(accounts: AccountService) {
                 respond(accounts.login(request.email, request.password).response())
             }
         }
+        post("/v1/accounts/recover") {
+            call.accountResponse {
+                val request = body<PasswordReset>()
+                respond(RecoveryResponse(accounts.resetPassword(request.email, request.recoveryCode, request.replacement)))
+            }
+        }
     }
 
     authenticate(SESSION_AUTH) {
@@ -86,7 +94,7 @@ internal fun Route.accountRoutes(accounts: AccountService) {
     }
 }
 
-private suspend fun ApplicationCall.accountResponse(block: suspend ApplicationCall.() -> Unit) {
+internal suspend fun ApplicationCall.accountResponse(block: suspend ApplicationCall.() -> Unit) {
     response.headers.append(HttpHeaders.CacheControl, "no-store")
     try {
         block()
@@ -100,9 +108,9 @@ private suspend fun ApplicationCall.accountResponse(block: suspend ApplicationCa
     }
 }
 
-private suspend inline fun <reified T> ApplicationCall.body(): T {
+internal suspend inline fun <reified T> ApplicationCall.body(limit: Int = 8192): T {
     val channel = receiveChannel()
-    val buffer = ByteArray(8193)
+    val buffer = ByteArray(limit + 1)
     var bytes = 0
     while (bytes < buffer.size) {
         val count = channel.readAvailable(buffer, bytes, buffer.size - bytes)
@@ -119,10 +127,10 @@ private suspend inline fun <reified T> ApplicationCall.body(): T {
     }
 }
 
-private fun ApplicationCall.sessionId(): UUID = UUID.fromString(checkNotNull(principal<UserIdPrincipal>()).name)
+internal fun ApplicationCall.sessionId(): UUID = UUID.fromString(checkNotNull(principal<UserIdPrincipal>()).name)
 
 private fun Account.response() = ProfileResponse(id.toString(), email, name, avatar)
 
 private fun AccountLogin.response() = LoginResponse(
-    account.response(), SessionResponse(session.sessionId.toString(), session.token, session.expiresAt.toString())
+    account.response(), SessionResponse(session.sessionId.toString(), session.token, session.expiresAt.toString()), recoveryCode
 )

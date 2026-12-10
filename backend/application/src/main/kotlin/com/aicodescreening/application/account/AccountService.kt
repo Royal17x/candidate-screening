@@ -11,12 +11,12 @@ import java.util.UUID
 
 data class Account(val id: UUID, val email: String, val name: String, val avatar: String)
 
-data class AccountLogin(val account: Account, val session: CreatedSession)
+data class AccountLogin(val account: Account, val session: CreatedSession, val recoveryCode: String? = null)
 
 data class AccountCredentials(val account: Account, val passwordHash: String)
 
 interface AccountRepository {
-    suspend fun register(credentials: AccountCredentials, terms: String, acceptedAt: Instant, session: Session): Boolean
+    suspend fun register(credentials: AccountCredentials, terms: String, acceptedAt: Instant, session: Session, recoveryHash: String): Boolean
     suspend fun credentials(email: String): AccountCredentials?
     suspend fun attachSession(account: AccountCredentials, session: Session): Boolean
     suspend fun profile(sessionId: UUID): Account?
@@ -25,6 +25,7 @@ interface AccountRepository {
     suspend fun replacePassword(sessionId: UUID, oldHash: String, newHash: String): Boolean
     suspend fun revokeSession(sessionId: UUID)
     suspend fun deleteAccount(sessionId: UUID, passwordHash: String): Boolean
+    suspend fun resetPassword(email: String, recoveryHash: String, passwordHash: String, newRecoveryHash: String): Boolean
 }
 
 interface PasswordHashes {
@@ -44,11 +45,12 @@ class AccountService(
         if (terms != TERMS_VERSION) fail("TERMS_REQUIRED", "Примите действующее пользовательское соглашение.")
         val account = Account(UUID.randomUUID(), normalizedEmail(email), validName(name), "violet")
         val credentials = AccountCredentials(account, passwords.hash(validPassword(password)))
+        val recoveryCode = tokens.generate()
         return issueSession(account) { session ->
-            if (!repository.register(credentials, terms, clock.instant(), session)) {
+            if (!repository.register(credentials, terms, clock.instant(), session, tokens.hash(recoveryCode))) {
                 fail("REGISTRATION_FAILED", "Не удалось создать аккаунт. Если он уже есть, войдите.")
             }
-        }
+        }.copy(recoveryCode = recoveryCode)
     }
 
     suspend fun login(email: String, password: String): AccountLogin {
@@ -79,6 +81,18 @@ class AccountService(
     suspend fun delete(sessionId: UUID, password: String) {
         val saved = verifyPassword(sessionId, password)
         if (!repository.deleteAccount(sessionId, saved.passwordHash)) invalidCredentials()
+    }
+
+    suspend fun resetPassword(email: String, recoveryCode: String, replacement: String): String {
+        val normalized = normalizedEmail(email)
+        val code = recoveryCode.trim()
+        if (code.length !in 24..128) fail("INVALID_RECOVERY", "Проверьте email и код восстановления.")
+        val newHash = passwords.hash(validPassword(replacement))
+        val nextCode = tokens.generate()
+        if (!repository.resetPassword(normalized, tokens.hash(code), newHash, tokens.hash(nextCode))) {
+            fail("INVALID_RECOVERY", "Проверьте email и код восстановления.")
+        }
+        return nextCode
     }
 
     private suspend fun verifyPassword(sessionId: UUID, password: String): AccountCredentials {

@@ -2,10 +2,12 @@ package com.aicodescreening.application.analysis
 
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 
 class RepositoryReportBuilder(
     private val blobs: RepositoryBlobSource,
-    private val ai: AiAnalysisGateway? = null
+    private val ai: AiAnalysisGateway? = null,
+    private val personalAi: suspend (UUID) -> GigaChatGateway? = { null }
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -99,7 +101,10 @@ class RepositoryReportBuilder(
             settings,
             warnings,
             linksById.keys,
-            publicRepository = job.githubConnectionId == null
+            publicRepository = job.githubConnectionId == null,
+            ai = if (settings.aiConsent.granted && settings.aiConsent.noticeVersion == "2" && job.githubConnectionId == null) {
+                personalAi(job.ownerSessionId) ?: ai
+            } else ai
         )
         val signals = if (options.analyzeAiSignals) repeatedComments(sources) else emptyList()
         val files = tree.entries.count { it.kind == "blob" }
@@ -146,7 +151,8 @@ class RepositoryReportBuilder(
         settings: ReportSettings,
         warnings: MutableList<String>,
         relationshipPlaceIds: Set<String>,
-        publicRepository: Boolean
+        publicRepository: Boolean,
+        ai: AiAnalysisGateway?
     ): Questions {
         val gigaChat = ai is GigaChatGateway
         val sourceConsent = settings.aiConsent.noticeVersion == "2"

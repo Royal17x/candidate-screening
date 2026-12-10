@@ -1,6 +1,10 @@
 package com.aicodescreening.server
 
 import com.aicodescreening.application.account.AccountService
+import com.aicodescreening.application.account.AccountHistory
+import com.aicodescreening.application.account.AccountGigaChat
+import com.aicodescreening.server.account.accountGigaChatRoutes
+import com.aicodescreening.server.account.accountHistoryRoutes
 import com.aicodescreening.server.account.accountRateLimit
 import com.aicodescreening.server.account.accountRoutes
 
@@ -29,7 +33,9 @@ import io.ktor.server.application.install
 import io.ktor.server.application.log
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.principal
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -69,9 +75,10 @@ fun main() {
         val sources = GitHubRepositorySources(github, connections)
         val analyses = database.analysisRepository()
         val ai = database.aiAnalysisGateway()
+        val personalAi = database.accountGigaChat()
         val worker = AnalysisWorker(
             database.analysisJobRepository(), sources,
-            RepositoryReportBuilder(github, ai)
+            RepositoryReportBuilder(github, ai) { sessionId -> personalAi?.gatewayForSession(sessionId) }
         )
 
         embeddedServer(Netty, host = config.host, port = config.port) {
@@ -83,7 +90,9 @@ fun main() {
                 readFile = ReadAnalysisFile(analyses, sources, github),
                 githubConnections = connections,
                 gigaChat = ai as? GigaChatGateway,
-                accounts = database.accounts(tokens)
+                accounts = database.accounts(tokens),
+                accountHistory = database.accountHistory(),
+                accountGigaChat = personalAi
             )
             launch {
                 while (isActive) {
@@ -125,7 +134,9 @@ fun Application.module(
     readFile: ReadAnalysisFile? = null,
     githubConnections: GitHubConnections? = null,
     gigaChat: GigaChatGateway? = null,
-    accounts: AccountService? = null
+    accounts: AccountService? = null,
+    accountHistory: AccountHistory? = null,
+    accountGigaChat: AccountGigaChat? = null
 ) {
     log.info("Настройка маршрутов приложения")
 
@@ -175,7 +186,12 @@ fun Application.module(
         }
 
         status(HttpStatusCode.TooManyRequests) { call, status ->
-            if (call.request.path() in setOf("/v1/sessions", "/v1/ai/gigachat/check")) {
+            if (call.request.path() in setOf(
+                    "/v1/sessions", "/v1/ai/gigachat/check", "/v1/accounts",
+                    "/v1/accounts/login", "/v1/accounts/recover", "/v1/account/password",
+                    "/v1/account/gigachat", "/v1/account"
+                )
+            ) {
                 call.respond(
                     status,
                     ApiError(
@@ -206,15 +222,20 @@ fun Application.module(
         }
         if (pluginOrNull(Authentication) != null) {
             accounts?.let(::accountRoutes)
+            if (accounts != null && accountHistory != null) accountHistoryRoutes(accounts, accountHistory)
+            if (accounts != null) accountGigaChatRoutes(accounts, accountGigaChat)
             githubConnectionRoutes(githubConnections)
             authenticate(SESSION_AUTH) {
                 rateLimit(gigaChatLimit) {
                     post("/v1/ai/gigachat/check") {
-                        val status = if (gigaChat == null) {
+                        val principal = call.principal<UserIdPrincipal>()
+                        val personal = principal?.let { accountGigaChat?.gatewayForSession(UUID.fromString(it.name)) }
+                        val gateway = personal ?: gigaChat
+                        val status = if (gateway == null) {
                             "NOT_CONFIGURED"
                         } else {
                             try {
-                                gigaChat.checkConnection()
+                                gateway.checkConnection()
                                 "READY"
                             } catch (error: AiAnalysisException) {
                                 error.code
