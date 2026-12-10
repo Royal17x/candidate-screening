@@ -1,0 +1,91 @@
+package com.aicodescreening.infrastructure.ai
+
+import com.aicodescreening.application.analysis.AiAnalysisException
+import com.aicodescreening.application.analysis.AiQuestionTopic
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class GigaChatAnalysisGatewayTest {
+    @Test
+    fun usesPersonalScopeAndReusesTokenForGeneration() = runBlocking {
+        val oauthRequests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/oauth") { call ->
+            oauthRequests.incrementAndGet()
+            val valid = call.requestMethod == "POST" &&
+                call.requestHeaders.getFirst("Authorization") == "Basic test-auth" &&
+                !call.requestHeaders.getFirst("RqUID").isNullOrBlank() &&
+                call.requestBody.bufferedReader().use { it.readText() } == "scope=GIGACHAT_API_PERS"
+            val expires = Instant.now().plusSeconds(1_800).toEpochMilli()
+            call.reply(if (valid) 200 else 401, """{"access_token":"test-access","expires_at":$expires}""")
+        }
+        server.createContext("/v1/models") { call ->
+            val authorized = call.requestHeaders.getFirst("Authorization") == "Bearer test-access"
+            call.reply(if (authorized) 200 else 401, """{"data":[{"id":"GigaChat-2-Pro"}]}""")
+        }
+        server.createContext("/v1/chat/completions") { call ->
+            val body = call.requestBody.bufferedReader().use { it.readText() }
+            val payload = Json.parseToJsonElement(body).jsonObject
+            val userInput = payload.getValue("messages").jsonArray.last().jsonObject
+                .getValue("content").jsonPrimitive.content
+            val valid = call.requestHeaders.getFirst("Authorization") == "Bearer test-access" &&
+                "launch" in userInput && "ANDROID" in userInput
+            call.reply(
+                if (valid) 200 else 400,
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"questions\":[{\"number\":1,\"text\":\"Когда отменяется корутина?\"}]}"}}]}"""
+            )
+        }
+        server.start()
+        try {
+            val gateway = gateway(server) { tokens -> tokens == 12_000L }
+            gateway.checkConnection()
+            val result = gateway.questions(listOf(AiQuestionTopic(1, "ASYNC", "ANDROID", "launch { run() }")), "MIDDLE")
+            assertEquals(1, result.single().number)
+            assertTrue("корутина" in result.single().text)
+            assertEquals(1, oauthRequests.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun rejectsInvalidCredentialsWithoutGenerating() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/oauth") { it.reply(401, "{}") }
+        server.start()
+        try {
+            val error = assertFailsWith<AiAnalysisException> { gateway(server) { false }.checkConnection() }
+            assertEquals("AI_AUTH_FAILED", error.code)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private fun gateway(server: HttpServer, reserve: suspend (Long) -> Boolean): GigaChatAnalysisGateway {
+        val base = "http://127.0.0.1:${server.address.port}"
+        return GigaChatAnalysisGateway(
+            "test-auth", "GIGACHAT_API_PERS", "GigaChat-2-Pro", reserve, HttpClient.newHttpClient(),
+            URI.create("$base/oauth"), URI.create("$base/v1/")
+        )
+    }
+
+    private fun HttpExchange.reply(status: Int, body: String) {
+        val bytes = body.encodeToByteArray()
+        sendResponseHeaders(status, bytes.size.toLong())
+        responseBody.use { it.write(bytes) }
+    }
+}

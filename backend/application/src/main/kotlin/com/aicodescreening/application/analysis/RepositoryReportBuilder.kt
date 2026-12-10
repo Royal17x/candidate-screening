@@ -20,24 +20,40 @@ class RepositoryReportBuilder(
         val warnings = mutableListOf<String>()
         if (tree.truncated) warnings += "Дерево репозитория усечено."
         val candidates = if (options.analyzeTechnologies || options.analyzeKeyPlaces || options.analyzeAiSignals) {
-            tree.entries.filter { isCandidate(it, options.analyzeReadme) }
-                .sortedWith(compareBy<RepositoryTreeEntry> { !isManifest(it.path) }.thenBy { it.path })
+            prioritizeRepositorySources(tree.entries.filter { isCandidate(it, options.analyzeReadme) }, ::isManifest)
+        } else if (options.analyzeStructure) {
+            tree.entries.filter { isGradleSettings(it.path) && isCandidate(it, readme = false) }.sortedBy { it.path }
         } else {
             emptyList()
         }
         val sources = mutableListOf<IndexedSource>()
         val inspected = mutableListOf<InspectedFile>()
         withTimeoutOrNull(180_000) {
-            for (entry in candidates.take(16)) {
+            val remaining = candidates.associateByTo(linkedMapOf()) { it.path }
+            val kotlinFilesByName = candidates.filter { it.path.endsWith(".kt") }
+                .groupBy { it.path.substringAfterLast('/') }
+            val importTargets = linkedSetOf<String>()
+            repeat(minOf(candidates.size, 16)) {
+                val nextPath = importTargets.firstOrNull() ?: remaining.keys.first()
+                importTargets.remove(nextPath)
+                val entry = remaining.getValue(nextPath)
+                remaining.remove(nextPath)
                 try {
                     val bytes = blobSource.fetchBlob(job.repositoryUrl, entry.objectSha)
-                    sources += IndexedSource(entry, decodeSnapshotText(bytes).lines())
+                    val source = IndexedSource(entry, decodeSnapshotText(bytes).lines())
+                    sources += source
                     inspected += InspectedFile(checkNotNull(entry.fileId), bytes)
+                    if (options.analyzeKeyPlaces) {
+                        importedKotlinFiles(source).forEach { name ->
+                            val target = kotlinFilesByName[name]?.singleOrNull() ?: return@forEach
+                            if (target.path in remaining) importTargets += target.path
+                        }
+                    }
                 } catch (_: AnalysisFileException) {
-                    continue
+                    return@repeat
                 } catch (error: RepositoryFetchException) {
                     if (error.code == "GITHUB_ACCESS_REVOKED") throw error
-                    if (error.code == "GITHUB_ACCESS_LIMITED") break
+                    if (error.code == "GITHUB_ACCESS_LIMITED") return@withTimeoutOrNull
                 }
             }
         }
@@ -50,13 +66,41 @@ class RepositoryReportBuilder(
             warnings += "В снимке нет поддерживаемых файлов для выбранных факторов."
         }
         val technologies = if (options.analyzeTechnologies) detectTechnologies(sources) else emptyList()
-        val ranked = if (options.analyzeKeyPlaces) keyPlaces(sources, settings.roleProfile) else emptyList()
+        val structure = if (options.analyzeKeyPlaces || options.analyzeStructure) {
+            inspectRepositoryRelationships(sources)
+        } else {
+            RepositoryRelationships(0, emptyList())
+        }
+        val links = if (options.analyzeKeyPlaces) {
+            structure.relationships
+                .distinctBy { it.source.path to it.source.fromLine }
+                .take(6)
+                .associateBy(::relationshipPlace)
+        } else {
+            emptyMap()
+        }
+        val ranked = if (options.analyzeKeyPlaces) {
+            (links.keys + keyPlaces(sources, settings.roleProfile)).take(12)
+        } else {
+            emptyList()
+        }
         val places = ranked.map { place ->
+            val link = links[place]
             place.copy(relatedKeyPlaceIds = ranked.asSequence()
-                .filter { it.id != place.id && it.topic == place.topic }
+                .filter {
+                    if (link != null) it.evidence.path == link.target.path
+                    else it.id != place.id && it.topic == place.topic
+                }
                 .take(3).map { it.id }.toList())
         }
-        val questions = enrich(places.map { question(it, settings.level) }, settings, warnings)
+        val linksById = links.mapKeys { (place, _) -> place.id }
+        val questions = enrich(
+            places.map { question(it, settings.level, linksById[it.id]) },
+            settings,
+            warnings,
+            linksById.keys,
+            publicRepository = job.githubConnectionId == null
+        )
         val signals = if (options.analyzeAiSignals) repeatedComments(sources) else emptyList()
         val files = tree.entries.count { it.kind == "blob" }
         val summary = buildString {
@@ -64,11 +108,17 @@ class RepositoryReportBuilder(
             if (technologies.isNotEmpty()) {
                 append(" Обнаружены технологии: ${technologies.joinToString { it.name }}.")
             }
+            if (options.analyzeStructure && structure.modules > 0) {
+                append(" Модулей, объявленных в настройках Gradle: ${structure.modules}.")
+            }
+            if (options.analyzeKeyPlaces && structure.relationships.isNotEmpty()) {
+                append(" Подтверждено связей между прочитанными файлами: ${structure.relationships.size}.")
+            }
         }
         val report = AnalysisReport(
             commitSha = revision.commitSha,
             branch = revision.branch,
-            rubricVersion = "1",
+            rubricVersion = "2",
             summary = summary,
             fileCount = files,
             inspectedFileCount = sources.size,
@@ -94,17 +144,38 @@ class RepositoryReportBuilder(
     private suspend fun enrich(
         questions: List<InterviewQuestion>,
         settings: ReportSettings,
-        warnings: MutableList<String>
+        warnings: MutableList<String>,
+        relationshipPlaceIds: Set<String>,
+        publicRepository: Boolean
     ): Questions {
-        if (!settings.aiConsent.granted || settings.aiConsent.noticeVersion != "1") {
+        val gigaChat = ai is GigaChatGateway
+        val sourceConsent = settings.aiConsent.noticeVersion == "2"
+        if (!settings.aiConsent.granted || settings.aiConsent.noticeVersion !in setOf("1", "2") ||
+            sourceConsent && !publicRepository || gigaChat && !sourceConsent
+        ) {
             return Questions(questions, "DISABLED")
         }
         if (questions.isEmpty()) return Questions(questions, "EMPTY")
-        if (ai == null) {
+        if (ai == null || sourceConsent && !gigaChat) {
             warnings += "AI_NOT_CONFIGURED: вопросы подготовлены по правилам анализа."
             return Questions(questions, "UNAVAILABLE")
         }
-        val topics = questions.take(6).mapIndexed { index, question -> AiQuestionTopic(index + 1, question.topic) }
+        val editable = questions.filterNot { it.keyPlaceId in relationshipPlaceIds }
+            .filter { !gigaChat || it.sourceType == "CODE" && it.evidence.lines.none(secretMarker::containsMatchIn) }
+            .take(if (gigaChat) 4 else 6)
+        if (editable.isEmpty()) return Questions(questions, "EMPTY")
+        val role = settings.roleProfile.uppercase().takeIf { it in supportedAiRoles } ?: "GENERAL"
+        val topics = editable.mapIndexed { index, question ->
+            if (gigaChat) {
+                AiQuestionTopic(
+                    index + 1, question.topic, role,
+                    question.evidence.lines.joinToString("\n").take(480)
+                )
+            } else {
+                AiQuestionTopic(index + 1, question.topic)
+            }
+        }
+        val numberById = editable.mapIndexed { index, question -> question.id to (index + 1) }.toMap()
         for (attempt in 1..2) {
             try {
                 val drafts = ai.questions(topics, settings.level).sortedBy { it.number }
@@ -116,8 +187,8 @@ class RepositoryReportBuilder(
                 }
                 val byNumber = drafts.associateBy { it.number }
                 return Questions(
-                    questions.mapIndexed { index, question ->
-                        val draft = byNumber[index + 1] ?: return@mapIndexed question
+                    questions.map { question ->
+                        val draft = numberById[question.id]?.let(byNumber::get) ?: return@map question
                         question.copy(text = "${question.evidence.path}:${question.evidence.fromLine}. ${draft.text.trim()}")
                     },
                     "READY"
@@ -210,9 +281,23 @@ class RepositoryReportBuilder(
             }.sortedByDescending { it.relevanceScore }.take(12)
     }
 
-    private fun question(place: KeyPlace, level: String): InterviewQuestion {
+    private fun relationshipPlace(relationship: RepositoryRelationship): KeyPlace {
+        val evidence = relationship.source
+        return KeyPlace(
+            id = "${evidence.fileId}:${evidence.fromLine}:${relationship.ruleId}",
+            title = relationship.title,
+            topic = "STRUCTURE",
+            ruleId = relationship.ruleId,
+            relevanceScore = 80,
+            complexity = "MEDIUM",
+            evidence = evidence,
+            targetEvidence = relationship.target
+        )
+    }
+
+    private fun question(place: KeyPlace, level: String, relationship: RepositoryRelationship?): InterviewQuestion {
         val context = "${place.evidence.path}:${place.evidence.fromLine}"
-        val topicQuestion = when (place.topic) {
+        val topicQuestion = relationship?.let { "${it.observation} ${it.question}" } ?: when (place.topic) {
             "UI" -> "Как фрагмент определяет структуру интерфейса и за что отвечает?"
             "STATE" -> "Как здесь обновляется состояние и кто получает обновление?"
             "API" -> "Как обрабатываются входные данные и ошибки на этой границе?"
@@ -249,20 +334,14 @@ class RepositoryReportBuilder(
         }.take(8)
     }
 
-    private data class IndexedSource(val entry: RepositoryTreeEntry, val lines: List<String>) {
-        fun evidence(start: Int, end: Int) = SourceEvidence(
-            fileId = checkNotNull(entry.fileId).toString(),
-            path = entry.path,
-            fromLine = start + 1,
-            toLine = end + 1,
-            lines = lines.subList(start, end + 1).toList()
-        )
-    }
-
     private data class PlaceRule(val id: String, val topic: String, val title: String, val pattern: Regex)
 
     private companion object {
-        val manifests = setOf("package.json", "build.gradle", "build.gradle.kts", "libs.versions.toml", "pom.xml", "cargo.toml", "go.mod", "pyproject.toml", "requirements.txt")
+        val supportedAiRoles = setOf("ANDROID", "BACKEND", "FRONTEND", "KMP", "MULTIPLATFORM")
+        val secretMarker = Regex(
+            """(?i)(BEGIN .{0,30}PRIVATE KEY|\b(?:api[_-]?key|client[_-]?secret|password|token)\s*[:=]\s*["']|\b(?:ghp_|github_pat_|sk-)[A-Za-z0-9_-]{12,})"""
+        )
+        val manifests = setOf("package.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "libs.versions.toml", "pom.xml", "cargo.toml", "go.mod", "pyproject.toml", "requirements.txt")
         val sourceExtensions = setOf("kt", "kts", "java", "js", "ts", "jsx", "tsx", "html", "css", "py", "go", "rs", "sql", "vue")
         val technologyRules = listOf(
             "Ktor" to Regex("io\\.ktor"),
