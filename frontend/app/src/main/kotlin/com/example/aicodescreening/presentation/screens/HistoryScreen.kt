@@ -54,7 +54,8 @@ fun HistoryScreen(
     items: List<HistoryItem>,
     onBack: () -> Unit,
     onOpen: (HistoryItem) -> Unit,
-    onDelete: (HistoryItem) -> Unit
+    onDelete: (HistoryItem) -> Unit,
+    onRepeat: (HistoryItem) -> Unit
 ) {
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(Background)) {
@@ -74,7 +75,7 @@ fun HistoryScreen(
             }
             if (items.isEmpty()) item { EmptyState("Здесь появятся завершённые анализы") }
             items(items, key = { it.id }) { item ->
-                HistoryRow(item, onOpen = { onOpen(item) }, onDelete = { pendingDelete = item.id })
+                HistoryRow(item, onOpen = { onOpen(item) }, onDelete = { pendingDelete = item.id }, onRepeat = { onRepeat(item) })
             }
         }
     }
@@ -96,7 +97,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun HistoryRow(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryRow(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Unit, onRepeat: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -128,7 +129,10 @@ private fun HistoryRow(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Un
                 if (item.notesCount > 0) MetadataChip("Заметок: ${item.notesCount}", SurfaceContainer, OnSurfaceVariant)
             }
         }
-        TextButton(onClick = onDelete) { Text("Удалить", color = ErrorColor) }
+        Column(horizontalAlignment = Alignment.End) {
+            TextButton(onClick = onRepeat) { Text("Повторить", color = Primary) }
+            TextButton(onClick = onDelete) { Text("Удалить", color = ErrorColor) }
+        }
     }
 }
 
@@ -155,7 +159,8 @@ private fun HistoryPreview() {
             items = listOf(report),
             onBack = {},
             onOpen = {},
-            onDelete = {}
+            onDelete = {},
+            onRepeat = {}
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.example.aicodescreening.storage
 
 import com.example.aicodescreening.model.Analysis
+import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnswerMark
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.QuestionNote
@@ -18,7 +19,8 @@ import kotlinx.serialization.json.Json
 data class HistoryRecord(
     val analysis: Analysis,
     /** id вопроса → заметка. */
-    val notes: Map<String, QuestionNote> = emptyMap()
+    val notes: Map<String, QuestionNote> = emptyMap(),
+    val launchSettings: AnalysisSettings? = null
 )
 
 /** Краткая строка для экрана «История». */

@@ -22,6 +22,10 @@ internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAna
     private val analysisLock = Mutex()
     private var currentSession: BackendSession? = null
 
+    suspend fun checkGigaChat(): BackendGigaChatStatus = analysisLock.withLock {
+        withSessionRetry(api::checkGigaChat)
+    }
+
     override suspend fun analyze(
         owner: String,
         name: String,
@@ -69,16 +73,19 @@ internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAna
     private suspend fun startAnalysis(
         request: CreateBackendAnalysis,
         key: UUID
-    ): Pair<BackendSession, BackendAnalysisCreated> {
+    ): Pair<BackendSession, BackendAnalysisCreated> = withSessionRetry { session ->
+        session to submitAnalysis(session, key, request)
+    }
+
+    private suspend fun <T> withSessionRetry(action: suspend (BackendSession) -> T): T {
         val session = currentSession
             ?.takeIf { Instant.parse(it.expiresAt).isAfter(Instant.now()) }
             ?: createSession()
         try {
-            return session to submitAnalysis(session, key, request)
+            return action(session)
         } catch (error: BackendFailure) {
             if (error.httpStatus != 401) throw error
-            val freshSession = createSession()
-            return freshSession to submitAnalysis(freshSession, key, request)
+            return action(createSession())
         }
     }
 
@@ -164,7 +171,9 @@ private fun Analysis.toBackendRequest(settings: AnalysisSettings): CreateBackend
         roleText = settings.role,
         roleProfile = RoleProfile.from(settings.role).key.uppercase(),
         level = settings.level.name,
-        options = options
+        options = options,
+        aiConsent = if (settings.useGigaChat) BackendAiConsent(granted = true, noticeVersion = "2")
+        else BackendAiConsent()
     )
 }
 

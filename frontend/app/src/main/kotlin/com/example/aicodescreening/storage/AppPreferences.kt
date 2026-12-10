@@ -27,11 +27,16 @@ class AppPreferences(context: Context) {
         }
         set(value) = prefs.edit { putString(KEY_THEME, value.name) }
 
+    var useGigaChat: Boolean
+        get() = prefs.getBoolean("use_gigachat_v2", false)
+        set(value) = prefs.edit { putBoolean("use_gigachat_v2", value) }
+
     var settings: AnalysisSettings
         get() = AnalysisSettings(
             role = Roles.fromSavedTitle(prefs.getString("role", null)),
             level = Level.entries.firstOrNull { it.name == prefs.getString("level", null) } ?: Level.MIDDLE,
             analyzeReadme = prefs.getBoolean("readme", true),
+            useGigaChat = useGigaChat,
             factors = AnalysisFactors(
                 structure = prefs.getBoolean("f_structure", true),
                 technologies = prefs.getBoolean("f_tech", true),
@@ -47,6 +52,7 @@ class AppPreferences(context: Context) {
             putBoolean("f_tech", value.factors.technologies)
             putBoolean("f_hotspots", value.factors.roleHotspots)
             putBoolean("use_kotlin_server", value.useKotlinServer)
+            putBoolean("use_gigachat_v2", value.useGigaChat)
         }
 
     private companion object {

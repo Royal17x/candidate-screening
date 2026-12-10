@@ -1,7 +1,11 @@
 package com.example.aicodescreening.storage
 
 import com.example.aicodescreening.model.AnswerMark
+import com.example.aicodescreening.model.AnalysisFactors
+import com.example.aicodescreening.model.AnalysisSettings
+import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.preview.SampleData
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -38,12 +42,18 @@ class HistoryStoreTest {
     fun updatesNotesInExistingReport() {
         val analysis = SampleData.completed
         val updatedNotes = mapOf("q2" to QuestionNote(text = "Уточнить выбор архитектуры"))
+        val settings = AnalysisSettings(
+            role = Roles.BACKEND, level = Level.SENIOR, analyzeReadme = false,
+            factors = AnalysisFactors(technologies = false), useKotlinServer = true, useGigaChat = true
+        )
 
-        store.save(HistoryRecord(analysis))
-        store.save(HistoryRecord(analysis, updatedNotes))
+        store.save(HistoryRecord(analysis, launchSettings = settings))
+        val original = checkNotNull(store.load(analysis.id))
+        store.save(original.copy(notes = updatedNotes))
 
         assertEquals(1, store.list().size)
         assertEquals(updatedNotes, store.load(analysis.id)?.notes)
+        assertEquals(settings, store.load(analysis.id)?.launchSettings)
         assertEquals(1, directory.listFiles()?.size)
     }
 

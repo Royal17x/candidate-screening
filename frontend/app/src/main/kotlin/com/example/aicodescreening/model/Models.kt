@@ -1,5 +1,6 @@
 package com.example.aicodescreening.model
 
+import java.net.URLEncoder
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -50,7 +51,8 @@ data class AnalysisSettings(
     val level: Level = Level.MIDDLE,
     val analyzeReadme: Boolean = true,
     val factors: AnalysisFactors = AnalysisFactors(),
-    val useKotlinServer: Boolean = false
+    val useKotlinServer: Boolean = false,
+    val useGigaChat: Boolean = false
 ) {
     val requestsKotlinServer: Boolean get() = useKotlinServer && Roles.supportsKotlinServer(role)
 }
@@ -68,8 +70,13 @@ data class RepositoryInfo(
     val shortSha: String? get() = commitSha?.take(7)
 
     /** Ссылка на строки файла в том же снимке (AC-02). */
-    fun fileUrl(path: String, startLine: Int, endLine: Int): String =
-        "$url/blob/${commitSha ?: branch ?: "HEAD"}/$path#L$startLine-L$endLine"
+    fun fileUrl(path: String, startLine: Int, endLine: Int): String {
+        val encodedPath = path.split('/').joinToString("/") {
+            URLEncoder.encode(it, Charsets.UTF_8.name()).replace("+", "%20")
+        }
+        val lines = if (startLine == endLine) "L$startLine" else "L$startLine-L$endLine"
+        return "$url/blob/${commitSha ?: branch ?: "HEAD"}/$encodedPath#$lines"
+    }
 }
 
 /** Статус навыка в матрице. «Недостаточно данных» — не нулевая оценка, а отсутствие свидетельств (AC-03). */
@@ -129,6 +136,15 @@ data class Signal(val label: String, val tone: Tone)
 data class CodeLine(val number: Int, val text: String, val highlighted: Boolean)
 
 @Serializable
+data class CodeFragment(
+    val path: String,
+    val startLine: Int,
+    val endLine: Int,
+    val language: String,
+    val code: List<CodeLine>
+)
+
+@Serializable
 data class Hotspot(
     val id: String,
     val title: String,
@@ -141,9 +157,11 @@ data class Hotspot(
     val startLine: Int,
     val endLine: Int,
     val code: List<CodeLine>,
-    val topics: List<String>
+    val topics: List<String>,
+    val targetFragment: CodeFragment? = null
 ) {
     val fileName: String get() = path.substringAfterLast('/')
+    val sourceFragment: CodeFragment get() = CodeFragment(path, startLine, endLine, language, code)
 }
 
 @Serializable

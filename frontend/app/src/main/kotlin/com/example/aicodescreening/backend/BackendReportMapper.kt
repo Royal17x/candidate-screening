@@ -3,6 +3,7 @@ package com.example.aicodescreening.backend
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisResult
 import com.example.aicodescreening.model.AnalysisStatus
+import com.example.aicodescreening.model.CodeFragment
 import com.example.aicodescreening.model.CodeLine
 import com.example.aicodescreening.model.Complexity
 import com.example.aicodescreening.model.Entry
@@ -110,11 +111,16 @@ private fun BackendKeyPlace.toHotspot(): Hotspot = Hotspot(
     language = RepositoryHeuristics.languageName(evidence.path),
     startLine = evidence.fromLine,
     endLine = evidence.toLine,
-    code = evidence.lines.mapIndexed { index, line ->
-        CodeLine(number = evidence.fromLine + index, text = line, highlighted = index == 0)
-    },
-    topics = listOf(topic)
+    code = evidence.toCodeLines(),
+    topics = listOf(topic),
+    targetFragment = targetEvidence?.let {
+        CodeFragment(it.path, it.fromLine, it.toLine, RepositoryHeuristics.languageName(it.path), it.toCodeLines())
+    }
 )
+
+private fun BackendEvidence.toCodeLines(): List<CodeLine> = lines.mapIndexed { index, line ->
+    CodeLine(number = fromLine + index, text = line, highlighted = index == 0)
+}
 
 private fun BackendQuestion.toQuestion(number: Int): Question = Question(
     id = id,
