@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -67,9 +68,11 @@ import com.example.aicodescreening.presentation.theme.SurfaceContainerHigh
 import com.example.aicodescreening.preview.SampleData
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.time.TimeMark
+import kotlinx.coroutines.delay
 
 @Composable
-fun ProgressScreen(analysis: Analysis, onBack: () -> Unit, onCancel: () -> Unit) {
+fun ProgressScreen(analysis: Analysis, onBack: () -> Unit, onCancel: () -> Unit, startedAt: TimeMark? = null) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -84,7 +87,7 @@ fun ProgressScreen(analysis: Analysis, onBack: () -> Unit, onCancel: () -> Unit)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            OverallProgress(analysis)
+            OverallProgress(analysis, startedAt)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 analysis.stages.forEach { StageRow(it) }
@@ -114,8 +117,15 @@ fun ProgressScreen(analysis: Analysis, onBack: () -> Unit, onCancel: () -> Unit)
 }
 
 @Composable
-private fun OverallProgress(analysis: Analysis) {
+private fun OverallProgress(analysis: Analysis, startedAt: TimeMark?) {
     val progress by animateFloatAsState(analysis.progress / 100f, label = "progress")
+    val elapsedSeconds by produceState(analysis.elapsedSeconds, startedAt) {
+        if (startedAt == null) return@produceState
+        while (true) {
+            value = startedAt.elapsedNow().inWholeSeconds
+            delay(1_000)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -142,7 +152,7 @@ private fun OverallProgress(analysis: Analysis) {
             Text("${analysis.progress}%", style = NumberLarge, color = Primary)
         }
         WavyProgress(progress)
-        val elapsed = formatElapsed(analysis.elapsedSeconds)
+        val elapsed = formatElapsed(elapsedSeconds)
         val caption = if (analysis.filesTotal > 0) {
             "Исследовано ${analysis.filesProcessed} из ${analysis.filesTotal} файлов · $elapsed"
         } else {

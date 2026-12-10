@@ -1,6 +1,7 @@
 package com.example.aicodescreening.repositoryanalysis.github
 
 import com.example.aicodescreening.model.Entry
+import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -10,6 +11,8 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -24,7 +27,7 @@ enum class GitHubFailure {
     /** В репозитории нет ни одного коммита. */
     EMPTY,
 
-    /** Архив репозитория больше допустимого размера. */
+    /** Данные репозитория превышают допустимый размер загрузки. */
     TOO_LARGE,
 
     /** Нет сети или GitHub не ответил. */
@@ -48,7 +51,7 @@ data class RepositorySnapshot(
     val entries: List<Entry>,
     /** Путь → текст: Kotlin-исходники, скрипты сборки (*.kts), каталог версий (*.toml), README. */
     val texts: Map<String, String>,
-    /** true, если из-за лимитов часть Kotlin-файлов не прочитана. */
+    /** true, если получена только часть дерева или нужных для анализа файлов. */
     val truncated: Boolean
 )
 
@@ -73,22 +76,20 @@ interface GitHubSource {
         name: String,
         sha: String,
         limits: SnapshotLimits,
+        preferFileDownload: Boolean = false,
         onProgress: (downloadedBytes: Long) -> Unit
     ): RepositorySnapshot
 }
 
 /**
  * Клиент GitHub REST API (https://docs.github.com/en/rest).
- * Код скачивается одним архивом на конкретном коммите
- * (https://docs.github.com/en/rest/repos/contents#download-a-repository-archive-zip),
- * поэтому анализ тратит 3 запроса из 60 доступных в час без токена
- * (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
- * Архив читается в памяти: файлы не сохраняются на диск, код кандидата не запускается.
+ * Для небольших проектов читает ZIP. Для больших запрашивает дерево и исходники выбранного коммита.
  */
 class GitHubRestClient(
     private val io: CoroutineDispatcher,
     private val token: String? = null,
-    private val baseUrl: String = "https://api.github.com"
+    private val baseUrl: String = "https://api.github.com",
+    private val rawBaseUrl: String = "https://raw.githubusercontent.com"
 ) : GitHubSource {
 
     override suspend fun repository(owner: String, name: String): RepositoryInfo {
@@ -122,11 +123,35 @@ class GitHubRestClient(
         name: String,
         sha: String,
         limits: SnapshotLimits,
+        preferFileDownload: Boolean,
         onProgress: (Long) -> Unit
-    ): RepositorySnapshot = request("/repos/$owner/$name/zipball/$sha", readTimeoutMs = 120_000) { stream ->
-        val monitoredStream = CountingStream(stream, limits.maxDownloadBytes, onProgress)
-        ZipInputStream(monitoredStream).use { archive ->
-            RepositoryArchive.read(archive, limits)
+    ): RepositorySnapshot {
+        if (!preferFileDownload) {
+            try {
+                return request("/repos/$owner/$name/zipball/$sha", readTimeoutMs = 120_000) { stream ->
+                    val monitoredStream = CountingStream(stream, limits.maxDownloadBytes, onProgress)
+                    ZipInputStream(monitoredStream).use { archive -> RepositoryArchive.read(archive, limits) }
+                }
+            } catch (error: GitHubException) {
+                if (error.failure != GitHubFailure.TOO_LARGE) throw error
+            }
+        }
+
+        val tree = request("/repos/$owner/$name/git/trees/$sha?recursive=1") { stream ->
+            stream.readAtMost(16 * 1024 * 1024)?.toString(Charsets.UTF_8)
+                ?: throw GitHubException(GitHubFailure.TOO_LARGE, "Дерево репозитория превышает предел для анализа.")
+        }
+        return RepositoryTree.read(tree, limits, onProgress) { path, size ->
+            val encodedPath = path.split('/').joinToString("/") { encode(it) }
+            try {
+                request("/${encode(owner)}/${encode(name)}/${encode(sha)}/$encodedPath", raw = true) { stream ->
+                    // Дерево фиксирует точный размер Git-объекта. Не считываем большие ответы для LFS-файлов.
+                    stream.readAtMost(size)?.takeIf { it.size == size }
+                }
+            } catch (error: GitHubException) {
+                if (error.failure != GitHubFailure.NOT_ACCESSIBLE) throw error
+                null
+            }
         }
     }
 
@@ -138,17 +163,21 @@ class GitHubRestClient(
     private suspend fun <T> request(
         path: String,
         readTimeoutMs: Int = 30_000,
+        raw: Boolean = false,
         read: suspend (InputStream) -> T
     ): T = withContext(io) {
         val connection = try {
-            (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
+            val host = if (raw) rawBaseUrl else baseUrl
+            (URL(host + path).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = readTimeoutMs
-                // zipball отвечает 302 на codeload.github.com — переход в пределах HTTPS.
-                instanceFollowRedirects = true
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
+                // zipball отвечает 302 на codeload.github.com. Для исходников нужен точный Git-объект.
+                instanceFollowRedirects = !raw
+                if (!raw) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
+                }
             }
         } catch (e: IOException) {
             throw GitHubException(GitHubFailure.UNAVAILABLE, "Нет подключения к GitHub", e)
@@ -160,7 +189,7 @@ class GitHubRestClient(
             throw when {
                 status == 429 || (status == 403 && remaining == "0") ->
                     GitHubException(GitHubFailure.RATE_LIMITED, "Превышен лимит запросов GitHub")
-                status == 403 || status == 404 || status == 409 || status == 451 ->
+                (raw && status in 300..399) || status == 403 || status == 404 || status == 409 || status == 451 ->
                     GitHubException(GitHubFailure.NOT_ACCESSIBLE, "Репозиторий недоступен")
                 else -> GitHubException(GitHubFailure.UNAVAILABLE, "GitHub ответил $status")
             }
@@ -174,6 +203,19 @@ class GitHubRestClient(
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private suspend fun InputStream.readAtMost(limit: Int): ByteArray? {
+        val result = ByteArrayOutputStream()
+        val chunk = ByteArray(16 * 1024)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val remaining = limit - result.size()
+            val size = read(chunk, 0, minOf(chunk.size, remaining + 1))
+            if (size < 0) return result.toByteArray()
+            if (size > remaining) return null
+            result.write(chunk, 0, size)
+        }
+    }
 
     /** Считает скачанные байты и прерывает загрузку слишком большого архива. */
     private class CountingStream(

@@ -99,7 +99,7 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         )
 
         Screen.Progress -> if (analysis != null) {
-            ProgressScreen(analysis, onBack = back, onCancel = vm::cancelAndReturn)
+            ProgressScreen(analysis, onBack = back, onCancel = vm::cancelAndReturn, startedAt = vm.analysisStartedAt)
         }
 
         Screen.Result -> if (analysis?.result != null) {

@@ -138,6 +138,7 @@ class AnalysisEngineTest {
             name: String,
             sha: String,
             limits: SnapshotLimits,
+            preferFileDownload: Boolean,
             onProgress: (Long) -> Unit
         ): RepositorySnapshot {
             snapshotFailure?.let { throw GitHubException(it, "fake") }

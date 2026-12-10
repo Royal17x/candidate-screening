@@ -54,7 +54,7 @@ internal object RepositoryArchive {
         return RepositorySnapshot(entries, texts, truncated)
     }
 
-    private fun looksBinary(bytes: ByteArray): Boolean {
+    fun looksBinary(bytes: ByteArray): Boolean {
         val bytesToCheck = minOf(bytes.size, BINARY_CHECK_BYTES)
         for (index in 0 until bytesToCheck) {
             if (bytes[index] == 0.toByte()) return true
@@ -62,9 +62,9 @@ internal object RepositoryArchive {
         return false
     }
 
-    private enum class FileKind { KOTLIN, TEXT, SKIP }
+    enum class FileKind { KOTLIN, TEXT, SKIP }
 
-    private fun fileKind(path: String): FileKind {
+    fun fileKind(path: String): FileKind {
         val fileName = path.substringAfterLast('/').lowercase()
         val isLocalConfiguration = fileName == "local.properties" || fileName.startsWith(".env")
         val isSigningKey = fileName.endsWith(".jks") || fileName.endsWith(".keystore")

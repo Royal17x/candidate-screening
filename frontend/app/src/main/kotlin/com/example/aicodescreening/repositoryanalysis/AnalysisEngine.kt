@@ -71,7 +71,11 @@ class AnalysisEngine(
         if (kotlinSources.isEmpty()) {
             throw AnalysisFailure(
                 AnalysisFailure.Code.NO_KOTLIN,
-                "В репозитории нет Kotlin-кода. MVP анализирует только Kotlin-проекты"
+                if (snapshot.truncated) {
+                    "В доступной части репозитория не удалось прочитать Kotlin-код."
+                } else {
+                    "В репозитории нет Kotlin-кода. MVP анализирует только Kotlin-проекты"
+                }
             )
         }
         val readme = if (settings.analyzeReadme) snapshot.readmeExcerpt() else null
@@ -87,7 +91,7 @@ class AnalysisEngine(
 
         val rubric = Rubrics.forRole(heuristics.profile)
         val skills = SkillEvaluator.evaluate(rubric, kotlinSources)
-        val candidates = heuristics.selectCandidates(entries, maxHotspotCandidates).filter { it.path in kotlinSources }
+        val candidates = heuristics.selectCandidates(entries.filter { it.path in kotlinSources }, maxHotspotCandidates)
         val inspected = inspectCandidates(candidates, kotlinSources, liveInsight(skills), progress)
         val confirmedCount = skills.count { it.status == SkillStatus.CONFIRMED }
         progress.update {
@@ -145,7 +149,9 @@ class AnalysisEngine(
             questions = questions,
             estimatedInterviewMinutes = estimateMinutes(questions.size),
             entries = limitEntries(entries, hotspots.map { it.path }.toSet()),
-            usedLanguageModel = enrichment != null
+            usedLanguageModel = enrichment != null,
+            isPartial = snapshot.truncated,
+            warnings = if (snapshot.truncated) listOf("Часть файлов не удалось загрузить для анализа.") else emptyList()
         )
         progress.update {
             it.copy(status = AnalysisStatus.COMPLETED, progress = 100, result = result)
@@ -176,7 +182,10 @@ class AnalysisEngine(
                 )
             ).withStage(AnalysisStep.SNAPSHOT, StageState.ACTIVE, "Скачиваем коммит $shortSha ветки $branch")
         }
-        val snapshot = github.call { snapshot(owner, name, commitSha, limits, progress::onBytesDownloaded) }
+        val preferFileDownload = repository.sizeKb > limits.maxDownloadBytes / 1024
+        val snapshot = github.call {
+            snapshot(owner, name, commitSha, limits, preferFileDownload, progress::onBytesDownloaded)
+        }
         progress.update {
             it.copy(progress = 22)
                 .withStage(AnalysisStep.SNAPSHOT, StageState.DONE, "Снимок коммита $shortSha получен")
@@ -255,7 +264,7 @@ class AnalysisEngine(
 
     private fun structureNote(kotlinFiles: Int, truncated: Boolean): String =
         if (truncated) {
-            "Kotlin-файлов: $kotlinFiles (часть файлов пропущена из-за лимита размера)"
+            "Kotlin-файлов: $kotlinFiles (снимок получен частично)"
         } else {
             "Kotlin-файлов: $kotlinFiles; определены модули и зависимости"
         }
@@ -272,7 +281,7 @@ class AnalysisEngine(
             GitHubFailure.EMPTY -> AnalysisFailure(AnalysisFailure.Code.EMPTY, "В репозитории нет кода для анализа")
             GitHubFailure.TOO_LARGE -> AnalysisFailure(
                 AnalysisFailure.Code.TOO_LARGE,
-                "Репозиторий слишком большой для анализа на телефоне (${limits.maxDownloadBytes / 1024 / 1024} МБ)"
+                e.message ?: "Не удалось загрузить дерево репозитория из-за ограничения размера"
             )
             GitHubFailure.RATE_LIMITED -> AnalysisFailure(
                 AnalysisFailure.Code.RATE_LIMITED,
@@ -330,8 +339,8 @@ class AnalysisEngine(
 
         fun onBytesDownloaded(bytes: Long) {
             val megabytes = bytes / (1024.0 * 1024.0)
-            current = current.copy(progress = (6 + megabytes * 2).roundToInt().coerceIn(6, 20))
-            onUpdate(current)
+            val percent = (6 + megabytes * 2).roundToInt().coerceIn(6, 20)
+            if (percent > current.progress) update { it.copy(progress = percent) }
         }
     }
 }

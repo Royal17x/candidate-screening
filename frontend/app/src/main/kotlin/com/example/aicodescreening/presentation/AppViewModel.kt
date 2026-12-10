@@ -32,11 +32,14 @@ import com.example.aicodescreening.storage.HistoryItem
 import com.example.aicodescreening.storage.HistoryRecord
 import com.example.aicodescreening.storage.HistoryStore
 import java.io.File
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -64,6 +67,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var startProblem by mutableStateOf<StartProblem?>(null)
         private set
     var analysis by mutableStateOf<Analysis?>(null)
+        private set
+    var analysisStartedAt by mutableStateOf<TimeMark?>(null)
         private set
     var message by mutableStateOf<String?>(null)
         private set
@@ -165,18 +170,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         val requestedSettings = settings
         cancelAnalysisJob()
+        val startedAt = TimeSource.Monotonic.markNow()
+        analysisStartedAt = startedAt
         analysis = runningAnalysis(owner, name, requestedSettings)
         notes = emptyMap()
         backStack = beforeAnalysisScreens() + Screen.Progress
         analysisJob = viewModelScope.launch {
-            runAnalysis(owner, name, requestedSettings)
+            runAnalysis(owner, name, requestedSettings, startedAt)
         }
     }
 
-    private suspend fun runAnalysis(owner: String, name: String, requestedSettings: AnalysisSettings) {
+    private suspend fun runAnalysis(
+        owner: String, name: String, requestedSettings: AnalysisSettings, startedAt: TimeMark
+    ) {
         try {
-            val finished = engine.analyze(owner, name, requestedSettings) { analysis = it }
-            analysis = finished
+            val analysisContext = currentCoroutineContext()
+            val finished = engine.analyze(owner, name, requestedSettings) { update ->
+                analysisContext.ensureActive()
+                viewModelScope.launch {
+                    if (analysisStartedAt == startedAt && analysisContext.isActive) analysis = update
+                }
+            }
+            analysis = finished.copy(elapsedSeconds = startedAt.elapsedNow().inWholeSeconds)
             when (finished.status) {
                 AnalysisStatus.COMPLETED -> {
                     persist()
@@ -186,6 +201,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 else -> Unit
             }
         } catch (e: AnalysisFailure) {
+            currentCoroutineContext().ensureActive()
             returnToForm(StartProblem(e.message ?: "Анализ не удался"))
         } catch (e: BackendFailure) {
             currentCoroutineContext().ensureActive()
@@ -299,6 +315,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun cancelAnalysisJob() {
         analysisJob?.cancel()
         analysisJob = null
+        analysisStartedAt = null
     }
 
     private fun beforeAnalysisScreens(): List<Screen> =
@@ -322,5 +339,7 @@ private fun createRepositoryAnalyzer(): RepositoryAnalyzer {
         github = GitHubRestClient(io = Dispatchers.IO, token = githubToken),
         insights = modelClient
     )
-    return RepositoryAnalyzer(localEngine::analyze)
+    return RepositoryAnalyzer { owner, name, settings, onUpdate ->
+        withContext(Dispatchers.Default) { localEngine.analyze(owner, name, settings, onUpdate) }
+    }
 }
