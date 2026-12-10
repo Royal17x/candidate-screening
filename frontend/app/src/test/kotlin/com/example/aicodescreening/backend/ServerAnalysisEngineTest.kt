@@ -30,6 +30,11 @@ class ServerAnalysisEngineTest {
             assertEquals(listOf("src", "src/Main.kt"), result.entries.map { it.path })
             assertEquals(listOf("Kotlin"), result.technologies)
             assertEquals(7, result.hotspots.single().code.single().number)
+            val target = checkNotNull(result.hotspots.single().targetFragment)
+            assertEquals("src/State #2.kt", target.path)
+            assertEquals(listOf(11, 12), target.code.map { it.number })
+            assertEquals("https://github.com/example/demo/blob/abc123/src/State%20%232.kt#L11-L12",
+                analysis.repository.fileUrl(target.path, target.startLine, target.endLine))
             assertEquals(result.hotspots.single().id, result.questions.single().hotspotId)
             assertFalse(result.skillsAvailable)
             assertFalse(result.isPartial)
@@ -129,7 +134,8 @@ class ServerAnalysisEngineTest {
                   "commitSha":"abc123","branch":"main","rubricVersion":"1","summary":"Один файл.",
                   "fileCount":1,"inspectedFileCount":1,"technologies":[{"name":"Kotlin"}],
                   "keyPlaces":[{"id":"place","title":"Состояние","topic":"STATE","ruleId":"STATE-01",
-                    "relevanceScore":80,"complexity":"LOW","evidence":$evidence}],
+                    "relevanceScore":80,"complexity":"LOW","evidence":$evidence,
+                    "targetEvidence":{"path":"src/State #2.kt","fromLine":11,"toLine":12,"lines":["class State {","}"]}}],
                   "questions":[{"id":"question","text":"Как меняется состояние?","topic":"STATE",
                     "keyPlaceId":"place","evidence":$evidence}],
                   "aiSignals":[],"components":{"aiEnrichment":"DISABLED"},"warnings":[]

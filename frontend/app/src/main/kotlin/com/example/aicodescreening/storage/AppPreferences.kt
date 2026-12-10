@@ -52,6 +52,7 @@ class AppPreferences(context: Context) {
             putBoolean("f_tech", value.factors.technologies)
             putBoolean("f_hotspots", value.factors.roleHotspots)
             putBoolean("use_kotlin_server", value.useKotlinServer)
+            putBoolean("use_gigachat_v2", value.useGigaChat)
         }
 
     private companion object {

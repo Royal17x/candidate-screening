@@ -15,6 +15,7 @@ import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.model.ThemeMode
 import com.example.aicodescreening.pdf.PdfReportWriter
 import com.example.aicodescreening.presentation.navigation.Screen
@@ -58,6 +59,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
+    private var analysisLaunchSettings: AnalysisSettings? = null
 
     private var backStack by mutableStateOf(
         if (prefs.onboardingDone) listOf<Screen>(Screen.NewAnalysis) else listOf(Screen.Onboarding)
@@ -218,6 +220,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val startedAt = TimeSource.Monotonic.markNow()
         analysisStartedAt = startedAt
         analysis = runningAnalysis(owner, name, requestedSettings)
+        analysisLaunchSettings = requestedSettings
         notes = emptyMap()
         backStack = beforeAnalysisScreens() + Screen.Progress
         analysisJob = viewModelScope.launch {
@@ -281,8 +284,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             cancelAnalysisJob()
             analysis = record.analysis
+            analysisLaunchSettings = record.launchSettings
             notes = record.notes
             backStack = backStack.takeWhile { it != Screen.History && it != Screen.Result } + Screen.Result
+        }
+    }
+
+    fun repeatFromHistory(item: HistoryItem) {
+        viewModelScope.launch {
+            val record = withContext(Dispatchers.IO) { historyStore.load(item.id) }
+            if (currentScreen != Screen.History) return@launch
+            if (record == null) {
+                message = "Не удалось загрузить настройки анализа."
+                refreshHistory()
+                return@launch
+            }
+            val saved = record.launchSettings
+            val role = Roles.fromSavedTitle(saved?.role ?: record.analysis.role)
+            settings = saved?.copy(role = role) ?: AnalysisSettings(role = role, level = record.analysis.level)
+            repositoryUrl = record.analysis.repository.url
+            startProblem = null
+            val previous = backStack.dropLast(1)
+            backStack = if (previous.lastOrNull() == Screen.NewAnalysis) previous else previous + Screen.NewAnalysis
+            message = when {
+                saved == null -> "В старом отчёте сохранены только ссылка, роль и уровень. Проверьте остальные настройки."
+                saved.requestsKotlinServer && saved.useGigaChat -> "Настройки восстановлены. Для этого анализа включён GigaChat."
+                else -> "Настройки предыдущего анализа восстановлены."
+            }
         }
     }
 
@@ -329,7 +357,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun persist() {
         val current = analysis?.takeIf { it.result != null } ?: return
-        val record = HistoryRecord(current, notes)
+        val record = HistoryRecord(current, notes, analysisLaunchSettings)
         viewModelScope.launch(Dispatchers.IO) {
             // Сохранения идут по очереди, чтобы быстрые правки заметок не перезаписали друг друга.
             saveLock.withLock { runCatching { historyStore.save(record) } }

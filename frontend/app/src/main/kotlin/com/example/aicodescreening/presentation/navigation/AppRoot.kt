@@ -36,6 +36,7 @@ import com.example.aicodescreening.presentation.screens.PlacesScreen
 import com.example.aicodescreening.presentation.screens.ProgressScreen
 import com.example.aicodescreening.presentation.screens.PrivacyScreen
 import com.example.aicodescreening.presentation.screens.QuestionsScreen
+import com.example.aicodescreening.presentation.screens.RelationshipSourceScreen
 import com.example.aicodescreening.presentation.screens.ResultScreen
 import com.example.aicodescreening.presentation.screens.SettingsScreen
 import com.example.aicodescreening.presentation.screens.SkillDetailScreen
@@ -153,8 +154,17 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
                     hotspot = hotspot,
                     onBack = back,
                     onOpenHotspot = { vm.navigate(Screen.Detail(it.id)) },
-                    onCopied = vm::showMessage
+                    onCopied = vm::showMessage,
+                    onOpenRelationshipSource = { target -> vm.navigate(Screen.RelationshipSource(hotspot.id, target)) }
                 )
+            }
+        }
+
+        is Screen.RelationshipSource -> {
+            val hotspot = analysis?.result?.hotspots?.firstOrNull { it.id == screen.hotspotId }
+            val fragment = if (screen.target) hotspot?.targetFragment else hotspot?.sourceFragment
+            if (analysis != null && fragment != null) {
+                RelationshipSourceScreen(analysis.repository, fragment, screen.target, back, vm::showMessage)
             }
         }
 
@@ -196,7 +206,8 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             items = vm.history,
             onBack = back,
             onOpen = vm::openFromHistory,
-            onDelete = vm::deleteHistory
+            onDelete = vm::deleteHistory,
+            onRepeat = vm::repeatFromHistory
         )
 
         Screen.Settings -> SettingsScreen(

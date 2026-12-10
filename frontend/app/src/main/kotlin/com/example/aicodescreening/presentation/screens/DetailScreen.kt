@@ -70,7 +70,8 @@ fun DetailScreen(
     hotspot: Hotspot,
     onBack: () -> Unit,
     onOpenHotspot: (Hotspot) -> Unit,
-    onCopied: (String) -> Unit
+    onCopied: (String) -> Unit,
+    onOpenRelationshipSource: (Boolean) -> Unit = {}
 ) {
     val result = analysis.result ?: return
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -96,11 +97,18 @@ fun DetailScreen(
                     RoleChip("Роль: ${hotspot.roleRelevance}%")
                     analysis.repository.shortSha?.let { MetadataChip("Коммит $it", SurfaceContainer, OnSurfaceVariant) }
                 }
-                OutlinedPillButton(
-                    "Открыть на GitHub",
-                    onClick = { uriHandler.openUri(analysis.repository.fileUrl(hotspot.path, hotspot.startLine, hotspot.endLine)) },
-                    icon = R.drawable.ic_github
-                )
+                if (hotspot.targetFragment != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedPillButton("Исходный файл", { onOpenRelationshipSource(false) }, icon = R.drawable.ic_file_code_2)
+                        OutlinedPillButton("Связанный файл", { onOpenRelationshipSource(true) }, icon = R.drawable.ic_file_code_2)
+                    }
+                } else {
+                    OutlinedPillButton(
+                        "Открыть на GitHub",
+                        onClick = { uriHandler.openUri(analysis.repository.fileUrl(hotspot.path, hotspot.startLine, hotspot.endLine)) },
+                        icon = R.drawable.ic_github
+                    )
+                }
             }
 
             // Вкладки.

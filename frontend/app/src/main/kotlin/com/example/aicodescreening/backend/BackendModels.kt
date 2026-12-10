@@ -92,7 +92,8 @@ internal data class BackendKeyPlace(
     val ruleId: String,
     val relevanceScore: Int,
     val complexity: String,
-    val evidence: BackendEvidence
+    val evidence: BackendEvidence,
+    val targetEvidence: BackendEvidence? = null
 )
 
 @Serializable
