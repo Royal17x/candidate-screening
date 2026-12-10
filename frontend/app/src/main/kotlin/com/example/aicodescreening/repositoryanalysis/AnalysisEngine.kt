@@ -199,7 +199,7 @@ class AnalysisEngine(
             cached.snapshot
         } else {
             lastSnapshot = null
-            github.call { snapshot(owner, name, commitSha, limits, progress::onBytesDownloaded) }.also {
+            github.call { snapshot(owner, name, commitSha, limits, repository.sizeKb, progress::onBytesDownloaded) }.also {
                 currentCoroutineContext().ensureActive()
                 if (!it.truncated) lastSnapshot = CachedSnapshot(owner, name, commitSha, it)
             }

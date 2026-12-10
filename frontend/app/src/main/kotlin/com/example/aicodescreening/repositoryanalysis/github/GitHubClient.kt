@@ -11,7 +11,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -70,12 +74,16 @@ interface GitHubSource {
     /** SHA последнего коммита ветки — фиксирует снимок, на котором построен отчёт. */
     suspend fun latestCommit(owner: String, name: String, branch: String): String
 
-    /** onProgress вызывается последовательно во время загрузки, до возврата снимка. */
+    /**
+     * Размер репозитория помогает заранее открыть запрос архива. Состав снимка проверяется по дереву коммита.
+     * onProgress вызывается последовательно, до возврата снимка.
+     */
     suspend fun snapshot(
         owner: String,
         name: String,
         sha: String,
         limits: SnapshotLimits,
+        repositorySizeKb: Long? = null,
         onProgress: (downloadedBytes: Long) -> Unit
     ): RepositorySnapshot
 }
@@ -106,8 +114,9 @@ class GitHubRestClient(
     }
 
     override suspend fun latestCommit(owner: String, name: String, branch: String): String {
-        val commit = try {
-            requestJson("/repos/$owner/$name/commits/${encode(branch)}")
+        val branchPath = branch.split('/').joinToString("/") { encode(it) }
+        val ref = try {
+            requestJson("/repos/$owner/$name/git/ref/heads/$branchPath")
         } catch (e: GitHubException) {
             // Для репозитория без коммитов GitHub отвечает 404/409.
             if (e.failure == GitHubFailure.NOT_ACCESSIBLE) {
@@ -115,7 +124,7 @@ class GitHubRestClient(
             }
             throw e
         }
-        return commit.getString("sha")
+        return ref.getJSONObject("object").getString("sha")
     }
 
     override suspend fun snapshot(
@@ -123,20 +132,36 @@ class GitHubRestClient(
         name: String,
         sha: String,
         limits: SnapshotLimits,
+        repositorySizeKb: Long?,
         onProgress: (Long) -> Unit
-    ): RepositorySnapshot {
+    ): RepositorySnapshot = coroutineScope {
         val repositoryPath = "/repos/$owner/$name"
+        val archivePath = "/${encode(owner)}/${encode(name)}/zip/${encode(sha)}"
+        val archiveAllowed = CompletableDeferred<Boolean>()
+        // Начинаем запрос заранее, но читаем архив только после проверки дерева того же SHA.
+        val pendingArchive = if (repositorySizeKb != null && repositorySizeKb in 1..ARCHIVE_PREFETCH_MAX_KIB) {
+            async { downloadArchive(archivePath, limits, onProgress, archiveAllowed) }
+        } else {
+            null
+        }
         val body = request("$repositoryPath/git/trees/$sha?recursive=1") { stream ->
             stream.readAtMost(16 * 1024 * 1024)?.toString(Charsets.UTF_8)
                 ?: throw GitHubException(GitHubFailure.TOO_LARGE, "Дерево репозитория превышает предел для анализа.")
         }
         val tree = RepositoryTree.parse(body)
-        // Размер репозитория учитывает историю. У текущего снимка может быть компактный архив.
-        if (tree.fitsArchiveBudget(limits.maxDownloadBytes)) {
-            val archive = downloadArchive("/${encode(owner)}/${encode(name)}/zip/${encode(sha)}", limits, onProgress)
-            if (archive != null) tree.completeSnapshotFrom(archive)?.let { return it }
+        val archiveFits = tree.fitsArchiveBudget(limits.maxDownloadBytes)
+        archiveAllowed.complete(archiveFits)
+        if (archiveFits) {
+            val archive = if (pendingArchive == null) {
+                downloadArchive(archivePath, limits, onProgress)
+            } else {
+                pendingArchive.await()
+            }
+            if (archive != null) tree.completeSnapshotFrom(archive)?.let { return@coroutineScope it }
+        } else {
+            pendingArchive?.cancel()
         }
-        return tree.read(limits, onProgress) { path, size ->
+        tree.read(limits, onProgress) { path, size ->
             val encodedPath = path.split('/').joinToString("/") { encode(it) }
             try {
                 request(
@@ -157,15 +182,18 @@ class GitHubRestClient(
     private suspend fun downloadArchive(
         path: String,
         limits: SnapshotLimits,
-        onProgress: (Long) -> Unit
+        onProgress: (Long) -> Unit,
+        archiveAllowed: Deferred<Boolean>? = null
     ): RepositorySnapshot? = try {
-        request(path, readTimeoutMs = 120_000, host = archiveBaseUrl, apiRequest = false) { stream ->
+        request(path, host = archiveBaseUrl, apiRequest = false) { stream ->
+            if (archiveAllowed?.await() == false) return@request null
             val monitoredStream = CountingStream(BufferedInputStream(stream, 64 * 1024), limits.maxDownloadBytes, onProgress)
             ZipInputStream(monitoredStream).use { archive -> RepositoryArchive.read(archive, limits) }
         }
     } catch (error: GitHubException) {
         when (error.failure) {
-            GitHubFailure.TOO_LARGE, GitHubFailure.NOT_ACCESSIBLE, GitHubFailure.UNAVAILABLE -> null
+            GitHubFailure.TOO_LARGE, GitHubFailure.NOT_ACCESSIBLE,
+            GitHubFailure.UNAVAILABLE, GitHubFailure.RATE_LIMITED -> null
             else -> throw error
         }
     }
@@ -177,7 +205,6 @@ class GitHubRestClient(
 
     private suspend fun <T> request(
         path: String,
-        readTimeoutMs: Int = 30_000,
         host: String = baseUrl,
         apiRequest: Boolean = true,
         read: suspend (InputStream) -> T
@@ -185,7 +212,7 @@ class GitHubRestClient(
         val connection = try {
             (URL(host + path).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
-                readTimeout = readTimeoutMs
+                readTimeout = 30_000
                 instanceFollowRedirects = apiRequest
                 if (apiRequest) {
                     setRequestProperty("Accept", "application/vnd.github+json")
@@ -217,6 +244,10 @@ class GitHubRestClient(
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private companion object {
+        const val ARCHIVE_PREFETCH_MAX_KIB = 128L * 1024
+    }
 
     private suspend fun InputStream.readAtMost(limit: Int): ByteArray? {
         val result = ByteArrayOutputStream()

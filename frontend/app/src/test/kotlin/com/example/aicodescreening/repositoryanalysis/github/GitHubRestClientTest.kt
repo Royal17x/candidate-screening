@@ -4,6 +4,9 @@ import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -37,9 +40,39 @@ class GitHubRestClientTest {
     }
 
     @Test
+    fun opensCompactArchiveWhileTreeRequestIsStillInFlight() = runBlocking {
+        val archiveStarted = CountDownLatch(1)
+        val tree = """
+            {"tree":[{"path":"src/Main.kt","type":"blob","mode":"100644","size":${kotlinSource.length}}]}
+        """.trimIndent()
+
+        withGitHub(tree, archiveStarted) { client, requests ->
+            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits(), repositorySizeKb = 90_979) {}
+
+            assertEquals(mapOf("src/Main.kt" to kotlinSource), snapshot.texts)
+            assertFalse(snapshot.truncated)
+            assertEquals(setOf(Request(treeUrl, "Bearer test-token"), Request(zipUrl, null)), requests.toSet())
+            assertEquals(2, requests.size)
+        }
+    }
+
+    @Test
+    fun usesSelectiveDownloadWhenTreeRejectsTheEarlyArchiveRequest() = runBlocking {
+        val archiveStarted = CountDownLatch(1)
+        withGitHub(sampleTree(assetBytes = 90_000_000), archiveStarted) { client, requests ->
+            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits(), repositorySizeKb = 90_979) {}
+
+            assertEquals(mapOf("src/Main #.kt" to kotlinSource), snapshot.texts)
+            assertFalse(snapshot.truncated)
+            assertEquals("/owner/repo/abc123/src/Main%20%23.kt", requests.last().url)
+            assertEquals(3, requests.size)
+        }
+    }
+
+    @Test
     fun usesPinnedSourceFilesInsteadOfDownloadingLargeAssets() = runBlocking {
         withGitHub { client, requests ->
-            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits()) {}
+            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits(), repositorySizeKb = 737 * 1024L) {}
 
             assertEquals(mapOf("src/Main #.kt" to kotlinSource), snapshot.texts)
             assertEquals(90_000_000L, snapshot.entries.single { it.path == "assets/video.mp4" }.size)
@@ -123,15 +156,28 @@ class GitHubRestClientTest {
 
     private suspend fun withGitHub(
         tree: String = sampleTree(assetBytes = 90_000_000),
+        archiveStarted: CountDownLatch? = null,
         check: suspend (GitHubRestClient, List<Request>) -> Unit
     ) {
         val requests = CopyOnWriteArrayList<Request>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val workers = Executors.newFixedThreadPool(2)
+        server.executor = workers
         server.createContext("/") { exchange ->
             requests += Request(exchange.requestURI.toString(), exchange.requestHeaders.getFirst("Authorization"))
             val body = when (exchange.requestURI.path) {
-                zipUrl -> sampleZip()
-                treeUrl.substringBefore('?') -> tree.toByteArray()
+                zipUrl -> {
+                    archiveStarted?.countDown()
+                    sampleZip()
+                }
+                treeUrl.substringBefore('?') -> {
+                    if (archiveStarted != null && !archiveStarted.await(5, TimeUnit.SECONDS)) {
+                        exchange.sendResponseHeaders(504, -1)
+                        exchange.close()
+                        return@createContext
+                    }
+                    tree.toByteArray()
+                }
                 "/owner/repo/abc123/src/Main #.kt" -> kotlinSource.toByteArray()
                 else -> null
             }
@@ -149,6 +195,7 @@ class GitHubRestClientTest {
             check(GitHubRestClient(Dispatchers.IO, "test-token", baseUrl = url, rawBaseUrl = url, archiveBaseUrl = url), requests)
         } finally {
             server.stop(0)
+            workers.shutdownNow()
         }
     }
 

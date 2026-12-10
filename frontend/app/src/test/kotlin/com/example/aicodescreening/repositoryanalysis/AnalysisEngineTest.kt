@@ -142,10 +142,11 @@ class AnalysisEngineTest {
             override suspend fun latestCommit(owner: String, name: String, branch: String): String = currentSha
 
             override suspend fun snapshot(
-                owner: String, name: String, sha: String, limits: SnapshotLimits, onProgress: (Long) -> Unit
+                owner: String, name: String, sha: String, limits: SnapshotLimits,
+                repositorySizeKb: Long?, onProgress: (Long) -> Unit
             ): RepositorySnapshot {
                 downloads += sha
-                return source.snapshot(owner, name, sha, limits, onProgress)
+                return source.snapshot(owner, name, sha, limits, repositorySizeKb, onProgress)
             }
         }
         val engine = AnalysisEngine(github)
@@ -268,6 +269,7 @@ class AnalysisEngineTest {
             name: String,
             sha: String,
             limits: SnapshotLimits,
+            repositorySizeKb: Long?,
             onProgress: (Long) -> Unit
         ): RepositorySnapshot {
             snapshotFailure?.let { throw GitHubException(it, "fake") }
