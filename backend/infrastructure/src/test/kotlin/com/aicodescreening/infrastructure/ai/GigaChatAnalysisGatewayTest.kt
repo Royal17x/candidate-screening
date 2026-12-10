@@ -46,17 +46,19 @@ class GigaChatAnalysisGatewayTest {
                 "launch" in userInput && "ANDROID" in userInput
             call.reply(
                 if (valid) 200 else 400,
-                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"questions\":[{\"number\":1,\"text\":\"Когда отменяется корутина?\"}]}"}}]}"""
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"questions\":[{\"number\":1,\"text\":\"Когда отменяется корутина?\"}]}"} }],"usage":{"total_tokens":193}}"""
             )
         }
         server.start()
         try {
-            val gateway = gateway(server) { tokens -> tokens == 12_000L }
+            val recorded = mutableListOf<Long>()
+            val gateway = gateway(server, recordUsage = { recorded += it }) { tokens -> tokens == 12_000L }
             gateway.checkConnection()
             val result = gateway.questions(listOf(AiQuestionTopic(1, "ASYNC", "ANDROID", "launch { run() }")), "MIDDLE")
             assertEquals(1, result.single().number)
             assertTrue("корутина" in result.single().text)
             assertEquals(1, oauthRequests.get())
+            assertEquals(listOf(193L), recorded)
         } finally {
             server.stop(0)
         }
@@ -75,11 +77,15 @@ class GigaChatAnalysisGatewayTest {
         }
     }
 
-    private fun gateway(server: HttpServer, reserve: suspend (Long) -> Boolean): GigaChatAnalysisGateway {
+    private fun gateway(
+        server: HttpServer,
+        recordUsage: suspend (Long) -> Unit = {},
+        reserve: suspend (Long) -> Boolean
+    ): GigaChatAnalysisGateway {
         val base = "http://127.0.0.1:${server.address.port}"
         return GigaChatAnalysisGateway(
             "test-auth", "GIGACHAT_API_PERS", "GigaChat-2-Pro", reserve, HttpClient.newHttpClient(),
-            URI.create("$base/oauth"), URI.create("$base/v1/")
+            URI.create("$base/oauth"), URI.create("$base/v1/"), recordUsage
         )
     }
 
