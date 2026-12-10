@@ -98,7 +98,8 @@ class RepositoryReportBuilder(
             places.map { question(it, settings.level, linksById[it.id]) },
             settings,
             warnings,
-            linksById.keys
+            linksById.keys,
+            publicRepository = job.githubConnectionId == null
         )
         val signals = if (options.analyzeAiSignals) repeatedComments(sources) else emptyList()
         val files = tree.entries.count { it.kind == "blob" }
@@ -144,19 +145,36 @@ class RepositoryReportBuilder(
         questions: List<InterviewQuestion>,
         settings: ReportSettings,
         warnings: MutableList<String>,
-        relationshipPlaceIds: Set<String>
+        relationshipPlaceIds: Set<String>,
+        publicRepository: Boolean
     ): Questions {
-        if (!settings.aiConsent.granted || settings.aiConsent.noticeVersion != "1") {
+        val gigaChat = ai is GigaChatGateway
+        val sourceConsent = settings.aiConsent.noticeVersion == "2"
+        if (!settings.aiConsent.granted || settings.aiConsent.noticeVersion !in setOf("1", "2") ||
+            sourceConsent && !publicRepository || gigaChat && !sourceConsent
+        ) {
             return Questions(questions, "DISABLED")
         }
         if (questions.isEmpty()) return Questions(questions, "EMPTY")
-        if (ai == null) {
+        if (ai == null || sourceConsent && !gigaChat) {
             warnings += "AI_NOT_CONFIGURED: вопросы подготовлены по правилам анализа."
             return Questions(questions, "UNAVAILABLE")
         }
-        val editable = questions.filterNot { it.keyPlaceId in relationshipPlaceIds }.take(6)
+        val editable = questions.filterNot { it.keyPlaceId in relationshipPlaceIds }
+            .filter { !gigaChat || it.sourceType == "CODE" && it.evidence.lines.none(secretMarker::containsMatchIn) }
+            .take(if (gigaChat) 4 else 6)
         if (editable.isEmpty()) return Questions(questions, "EMPTY")
-        val topics = editable.mapIndexed { index, question -> AiQuestionTopic(index + 1, question.topic) }
+        val role = settings.roleProfile.uppercase().takeIf { it in supportedAiRoles } ?: "GENERAL"
+        val topics = editable.mapIndexed { index, question ->
+            if (gigaChat) {
+                AiQuestionTopic(
+                    index + 1, question.topic, role,
+                    question.evidence.lines.joinToString("\n").take(480)
+                )
+            } else {
+                AiQuestionTopic(index + 1, question.topic)
+            }
+        }
         val numberById = editable.mapIndexed { index, question -> question.id to (index + 1) }.toMap()
         for (attempt in 1..2) {
             try {
@@ -318,6 +336,10 @@ class RepositoryReportBuilder(
     private data class PlaceRule(val id: String, val topic: String, val title: String, val pattern: Regex)
 
     private companion object {
+        val supportedAiRoles = setOf("ANDROID", "BACKEND", "FRONTEND", "KMP", "MULTIPLATFORM")
+        val secretMarker = Regex(
+            """(?i)(BEGIN .{0,30}PRIVATE KEY|\b(?:api[_-]?key|client[_-]?secret|password|token)\s*[:=]\s*["']|\b(?:ghp_|github_pat_|sk-)[A-Za-z0-9_-]{12,})"""
+        )
         val manifests = setOf("package.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "libs.versions.toml", "pom.xml", "cargo.toml", "go.mod", "pyproject.toml", "requirements.txt")
         val sourceExtensions = setOf("kt", "kts", "java", "js", "ts", "jsx", "tsx", "html", "css", "py", "go", "rs", "sql", "vue")
         val technologyRules = listOf(

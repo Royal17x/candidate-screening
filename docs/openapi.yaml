@@ -30,6 +30,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SessionResponse' }
         '429': { $ref: '#/components/responses/RateLimit' }
+  /v1/ai/gigachat/check:
+    post:
+      operationId: checkGigaChat
+      summary: Проверить доступ сервера к настроенной модели GigaChat
+      responses:
+        '200':
+          description: Статус подключения без передачи данных репозитория
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [READY, NOT_CONFIGURED, AI_AUTH_FAILED, AI_MODEL_UNAVAILABLE, AI_UNAVAILABLE, AI_TIMEOUT, AI_TLS_ERROR, AI_RATE_LIMITED, AI_BUDGET_EXCEEDED, AI_INVALID_RESPONSE]
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimit' }
   /v1/github/connections:
     post:
       operationId: startGitHubConnection
@@ -283,7 +301,10 @@ components:
           required: [granted, noticeVersion]
           properties:
             granted: { type: boolean }
-            noticeVersion: { type: string, example: '1' }
+            noticeVersion:
+              type: string
+              description: Версия 1 разрешает передать темы и уровень. Версия 2 разрешает передать выбранные фрагменты публичного репозитория, роль и уровень в GigaChat.
+              example: '2'
     AnalysisStatus:
       type: string
       enum: [QUEUED, RUNNING, COMPLETED, PARTIAL, FAILED, CANCELLED]

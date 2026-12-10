@@ -11,6 +11,8 @@ import com.aicodescreening.application.analysis.AnalysisRepository
 import com.aicodescreening.application.analysis.AiAnalysisGateway
 import com.aicodescreening.application.analysis.GitHubConnections
 import com.aicodescreening.infrastructure.ai.OpenAiAnalysisGateway
+import com.aicodescreening.infrastructure.ai.GigaChatAnalysisGateway
+import com.aicodescreening.infrastructure.ai.gigaChatHttpClient
 import com.aicodescreening.infrastructure.ai.PostgresAiBudget
 import com.aicodescreening.infrastructure.github.GitHubAppOAuth
 import com.aicodescreening.infrastructure.github.PostgresGitHubConnections
@@ -65,6 +67,22 @@ class DatabaseConnection(
     }
 
     fun aiAnalysisGateway(environment: Map<String, String> = System.getenv()): AiAnalysisGateway? {
+        val gigaChatKey = environment["GIGACHAT_AUTH_KEY"]?.trim()?.takeIf { it.isNotEmpty() }
+        if (gigaChatKey != null) {
+            val scope = environment["GIGACHAT_SCOPE"] ?: "GIGACHAT_API_PERS"
+            require(scope in setOf("GIGACHAT_API_PERS", "GIGACHAT_API_B2B", "GIGACHAT_API_CORP")) {
+                "Некорректный GIGACHAT_SCOPE."
+            }
+            val limit = environment["AI_DAILY_TOKEN_BUDGET"]?.toLongOrNull() ?: 120_000L
+            require(limit > 0) { "AI_DAILY_TOKEN_BUDGET должен быть больше нуля." }
+            return GigaChatAnalysisGateway(
+                gigaChatKey,
+                scope,
+                environment["GIGACHAT_MODEL"]?.trim()?.takeIf { it.isNotEmpty() } ?: "GigaChat-2-Pro",
+                PostgresAiBudget(pool, limit)::reserve,
+                gigaChatHttpClient(environment["GIGACHAT_CA_CERT"])
+            )
+        }
         val key = environment["OPENAI_API_KEY"]?.takeIf { it.isNotBlank() } ?: return null
         val model = environment["OPENAI_MODEL"]?.takeIf { it.isNotBlank() } ?: return null
         val budget = environment["AI_DAILY_TOKEN_BUDGET"]?.toLongOrNull()?.takeIf { it > 0 } ?: return null

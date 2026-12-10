@@ -105,10 +105,36 @@ class RepositoryReportBuilderTest {
         assertTrue("Как проверить отмену загрузки?" in success.questions.single { it.topic == "ASYNC" }.text)
     }
 
+    @Test
+    fun sendsGigaChatAnExcerptOnlyWithCurrentConsentForPublicCode() = runTest {
+        val files = mapOf("src/main/kotlin/App.kt" to "package test\nsuspend fun load() = fetch()")
+        val seen = mutableListOf<AiQuestionTopic>()
+        val gigaChat = object : GigaChatGateway {
+            override suspend fun checkConnection() = Unit
+            override suspend fun questions(topics: List<AiQuestionTopic>, level: String): List<AiQuestionDraft> {
+                seen += topics
+                return topics.map { AiQuestionDraft(it.number, "Как проверить отмену загрузки?") }
+            }
+        }
+        val current = ReportSettings(roleProfile = "ANDROID", aiConsent = ReportConsent(true, "2"))
+        val old = current.copy(aiConsent = ReportConsent(true, "1"))
+
+        assertEquals("DISABLED", analyze(files, old, gigaChat).components["aiEnrichment"])
+        val privateReport = analyze(files, current, gigaChat, connectionId = UUID.randomUUID())
+        assertEquals("DISABLED", privateReport.components["aiEnrichment"])
+        assertTrue(seen.isEmpty())
+
+        val report = analyze(files, current, gigaChat)
+        assertEquals("READY", report.components["aiEnrichment"])
+        assertTrue(seen.any { it.role == "ANDROID" && it.excerpt?.contains("load()") == true })
+        assertTrue(report.questions.any { it.text.startsWith("src/main/kotlin/App.kt:2.") })
+    }
+
     private suspend fun analyze(
         files: Map<String, String>,
         settings: ReportSettings = ReportSettings(),
-        ai: AiAnalysisGateway? = null
+        ai: AiAnalysisGateway? = null,
+        connectionId: UUID? = null
     ): AnalysisReport {
         val entries = files.map { (path, content) ->
             RepositoryTreeEntry(path, "blob", "100644", path, content.toByteArray().size.toLong(), UUID.randomUUID())
@@ -116,7 +142,7 @@ class RepositoryReportBuilderTest {
         val revision = RepositoryRevision("main", "commit", "tree")
         val job = ClaimedAnalysisJob(
             UUID.randomUUID(), UUID.randomUUID(), "https://github.com/example/demo", revision,
-            Json.encodeToString(settings), UUID.randomUUID(), null
+            Json.encodeToString(settings), UUID.randomUUID(), connectionId
         )
         val builder = RepositoryReportBuilder(RepositoryBlobSource { _, sha -> files.getValue(sha).toByteArray() }, ai)
         return builder.build(job, revision, RepositoryTree(entries, false)).report

@@ -1,18 +1,22 @@
 package com.aicodescreening.server
 
 import com.aicodescreening.application.analysis.AnalysisRepository
+import com.aicodescreening.application.analysis.AiAnalysisException
+import com.aicodescreening.application.analysis.GigaChatGateway
 import com.aicodescreening.application.analysis.GitHubConnections
 import com.aicodescreening.application.analysis.ReadAnalysisFile
 import com.aicodescreening.application.analysis.RepositoryReportBuilder
 import com.aicodescreening.application.session.AuthenticateSession
 import com.aicodescreening.application.session.CreateSession
 import com.aicodescreening.contracts.error.ApiError
+import com.aicodescreening.contracts.analysis.GigaChatConnectionResponse
 import com.aicodescreening.infrastructure.database.DatabaseConnection
 import com.aicodescreening.infrastructure.database.loadDatabaseConfig
 import com.aicodescreening.infrastructure.session.SecureSessionTokens
 import com.aicodescreening.server.analysis.analysisRoutes
 import com.aicodescreening.server.analysis.githubConnectionRoutes
 import com.aicodescreening.server.session.configureSessionAuthentication
+import com.aicodescreening.server.session.SESSION_AUTH
 import com.aicodescreening.server.session.sessionRoutes
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -21,6 +25,7 @@ import io.ktor.server.application.install
 import io.ktor.server.application.log
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -32,9 +37,11 @@ import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import java.util.UUID
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import com.aicodescreening.application.analysis.AnalysisWorker
 import com.aicodescreening.infrastructure.github.GitHubRepositoryClient
 import com.aicodescreening.infrastructure.github.GitHubRepositorySources
@@ -57,9 +64,10 @@ fun main() {
         val connections = database.githubConnections()
         val sources = GitHubRepositorySources(github, connections)
         val analyses = database.analysisRepository()
+        val ai = database.aiAnalysisGateway()
         val worker = AnalysisWorker(
             database.analysisJobRepository(), sources,
-            RepositoryReportBuilder(github, database.aiAnalysisGateway())
+            RepositoryReportBuilder(github, ai)
         )
 
         embeddedServer(Netty, host = config.host, port = config.port) {
@@ -69,7 +77,8 @@ fun main() {
                 sessionRequestsPerHour = config.sessionRequestsPerHour,
                 analysisRepository = analyses,
                 readFile = ReadAnalysisFile(analyses, sources, github),
-                githubConnections = connections
+                githubConnections = connections,
+                gigaChat = ai as? GigaChatGateway
             )
             launch {
                 while (isActive) {
@@ -109,7 +118,8 @@ fun Application.module(
     sessionRequestsPerHour: Int = DEFAULT_SESSION_REQUESTS_PER_HOUR,
     analysisRepository: AnalysisRepository? = null,
     readFile: ReadAnalysisFile? = null,
-    githubConnections: GitHubConnections? = null
+    githubConnections: GitHubConnections? = null,
+    gigaChat: GigaChatGateway? = null
 ) {
     log.info("Настройка маршрутов приложения")
 
@@ -118,9 +128,14 @@ fun Application.module(
     }
 
     val sessionLimit = RateLimitName("session-creation")
+    val gigaChatLimit = RateLimitName("gigachat-check")
     install(RateLimit) {
         register(sessionLimit) {
             rateLimiter(limit = sessionRequestsPerHour, refillPeriod = 1.hours)
+            requestKey { call -> call.request.local.remoteAddress }
+        }
+        register(gigaChatLimit) {
+            rateLimiter(limit = 6, refillPeriod = 1.minutes)
             requestKey { call -> call.request.local.remoteAddress }
         }
     }
@@ -150,7 +165,7 @@ fun Application.module(
         }
 
         status(HttpStatusCode.TooManyRequests) { call, status ->
-            if (call.request.path() == "/v1/sessions") {
+            if (call.request.path() in setOf("/v1/sessions", "/v1/ai/gigachat/check")) {
                 call.respond(
                     status,
                     ApiError(
@@ -181,6 +196,23 @@ fun Application.module(
         }
         if (pluginOrNull(Authentication) != null) {
             githubConnectionRoutes(githubConnections)
+            authenticate(SESSION_AUTH) {
+                rateLimit(gigaChatLimit) {
+                    post("/v1/ai/gigachat/check") {
+                        val status = if (gigaChat == null) {
+                            "NOT_CONFIGURED"
+                        } else {
+                            try {
+                                gigaChat.checkConnection()
+                                "READY"
+                            } catch (error: AiAnalysisException) {
+                                error.code
+                            }
+                        }
+                        call.respond(GigaChatConnectionResponse(status))
+                    }
+                }
+            }
         }
     }
 }
