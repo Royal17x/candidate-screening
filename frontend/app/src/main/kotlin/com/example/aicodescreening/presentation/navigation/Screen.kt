@@ -3,6 +3,8 @@ package com.example.aicodescreening.presentation.navigation
 sealed interface Screen {
     data object Onboarding : Screen
     data object NewAnalysis : Screen
+    data object Account : Screen
+    data object AccountGigaChat : Screen
     data object About : Screen
     data object Privacy : Screen
     data object Terms : Screen

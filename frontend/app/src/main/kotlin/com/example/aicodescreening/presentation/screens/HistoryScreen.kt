@@ -48,14 +48,15 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** История анализов: сохранённые отчёты с заметками; хранятся только на устройстве. */
+/** История сохранённых отчётов и заметок интервьюера. */
 @Composable
 fun HistoryScreen(
     items: List<HistoryItem>,
     onBack: () -> Unit,
     onOpen: (HistoryItem) -> Unit,
     onDelete: (HistoryItem) -> Unit,
-    onRepeat: (HistoryItem) -> Unit
+    onRepeat: (HistoryItem) -> Unit,
+    synced: Boolean = false
 ) {
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(Background)) {
@@ -67,7 +68,8 @@ fun HistoryScreen(
         ) {
             item {
                 Text(
-                    "Отчёты и заметки хранятся только на этом устройстве. Удалить можно в любой момент.",
+                    if (synced) "Отчёты и заметки доступны после входа на другом устройстве."
+                    else "История гостя хранится на этом устройстве.",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp)

@@ -18,7 +18,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Ведёт один анализ в анонимной сессии сервера и возвращает данные для экранов Android. */
-internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAnalyzer {
+internal class ServerAnalysisEngine(
+    private val api: BackendApi,
+    private val accountSession: () -> BackendSession? = { null }
+) : RepositoryAnalyzer {
     private val analysisLock = Mutex()
     private var currentSession: BackendSession? = null
 
@@ -78,6 +81,7 @@ internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAna
     }
 
     private suspend fun <T> withSessionRetry(action: suspend (BackendSession) -> T): T {
+        accountSession()?.let { return action(it) }
         val session = currentSession
             ?.takeIf { Instant.parse(it.expiresAt).isAfter(Instant.now()) }
             ?: createSession()

@@ -30,6 +30,7 @@ import com.example.aicodescreening.repositoryanalysis.RepositoryUrlValidator
 import com.example.aicodescreening.repositoryanalysis.github.GitHubRestClient
 import com.example.aicodescreening.repositoryanalysis.runningAnalysis
 import com.example.aicodescreening.storage.AppPreferences
+import com.example.aicodescreening.storage.AccountSessionStore
 import com.example.aicodescreening.storage.HistoryItem
 import com.example.aicodescreening.storage.HistoryRecord
 import com.example.aicodescreening.storage.HistoryStore
@@ -53,8 +54,9 @@ data class StartProblem(val message: String, val example: String? = null)
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
 
-    private val server = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }
-        ?.let { ServerAnalysisEngine(BackendApi(it)) }
+    private val api = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }?.let(::BackendApi)
+    internal val account = api?.let { AccountState(it, AccountSessionStore(application), viewModelScope, ::accountChanged) }
+    private val server = api?.let { ServerAnalysisEngine(it) { account?.session } }
     private val engine = createRepositoryAnalyzer(server)
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
@@ -99,6 +101,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val currentScreen: Screen get() = backStack.last()
     val canGoBack: Boolean get() = backStack.size > 1
+
+    init {
+        account?.restore()
+    }
+
+    private fun accountChanged() {
+        cancelAnalysisJob()
+        analysis = null
+        analysisLaunchSettings = null
+        settings = settings.copy(useGigaChat = false)
+        history = emptyList()
+        notes = emptyMap()
+        val screen = currentScreen.takeIf { it == Screen.Account || it == Screen.Onboarding }
+        backStack = listOf(Screen.NewAnalysis) + listOfNotNull(screen)
+    }
+
+    fun openAccount() {
+        account?.restore()
+        navigate(Screen.Account)
+    }
 
     // ---------- Навигация ----------
 
@@ -276,7 +298,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openFromHistory(item: HistoryItem) {
         viewModelScope.launch {
-            val record = withContext(Dispatchers.IO) { historyStore.load(item.id) }
+            val record = loadHistoryRecord(item.id)
             if (record?.analysis?.result == null) {
                 message = "Не удалось открыть отчёт"
                 refreshHistory()
@@ -292,7 +314,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun repeatFromHistory(item: HistoryItem) {
         viewModelScope.launch {
-            val record = withContext(Dispatchers.IO) { historyStore.load(item.id) }
+            val record = loadHistoryRecord(item.id)
             if (currentScreen != Screen.History) return@launch
             if (record == null) {
                 message = "Не удалось загрузить настройки анализа."
@@ -316,9 +338,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteHistory(item: HistoryItem) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { historyStore.delete(item.id) }
-            message = "Отчёт удалён"
+            val session = account?.session
+            try {
+                saveLock.withLock {
+                    if (session == null) withContext(Dispatchers.IO) { historyStore.delete(item.id) }
+                    else checkNotNull(api).deleteHistory(session, item.id)
+                }
+                message = "Отчёт удалён"
+            } catch (error: BackendFailure) {
+                message = error.message
+            }
             refreshHistory()
+        }
+    }
+
+    private suspend fun loadHistoryRecord(id: String): HistoryRecord? {
+        val session = account?.session
+        return try {
+            if (session == null) withContext(Dispatchers.IO) { historyStore.load(id) }
+            else checkNotNull(api).historyRecord(session, id)
+        } catch (_: BackendFailure) {
+            null
         }
     }
 
@@ -350,17 +390,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refreshHistory() {
+        val session = account?.session
         viewModelScope.launch {
-            history = withContext(Dispatchers.IO) { historyStore.list() }
+            try {
+                val items = if (session == null) withContext(Dispatchers.IO) { historyStore.list() }
+                else checkNotNull(api).history(session).sortedByDescending { it.createdAt }
+                if (account?.session == session) history = items
+            } catch (error: BackendFailure) {
+                if (account?.session == session) message = error.message
+            }
         }
     }
 
     private fun persist() {
         val current = analysis?.takeIf { it.result != null } ?: return
         val record = HistoryRecord(current, notes, analysisLaunchSettings)
-        viewModelScope.launch(Dispatchers.IO) {
+        val session = account?.session
+        viewModelScope.launch {
             // Сохранения идут по очереди, чтобы быстрые правки заметок не перезаписали друг друга.
-            saveLock.withLock { runCatching { historyStore.save(record) } }
+            saveLock.withLock {
+                try {
+                    if (session == null) withContext(Dispatchers.IO) { historyStore.save(record) }
+                    else checkNotNull(api).saveHistory(session, historyStore.toHistoryItem(record), record)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (account?.session == session) message = "Не удалось сохранить отчёт в истории."
+                }
+            }
         }
     }
 

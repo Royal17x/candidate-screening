@@ -26,6 +26,8 @@ import com.example.aicodescreening.BuildConfig
 import com.example.aicodescreening.presentation.AppViewModel
 import com.example.aicodescreening.presentation.components.BottomNavBar
 import com.example.aicodescreening.presentation.screens.AboutScreen
+import com.example.aicodescreening.presentation.screens.AccountScreen
+import com.example.aicodescreening.presentation.screens.PersonalGigaChatScreen
 import com.example.aicodescreening.presentation.screens.DetailScreen
 import com.example.aicodescreening.presentation.screens.GigaChatScreen
 import com.example.aicodescreening.presentation.screens.HistoryScreen
@@ -102,8 +104,20 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             onHistory = vm::openHistory,
             onInformation = { vm.navigate(Screen.About) },
             onStart = rememberServerAction(vm, Screen.NewAnalysis, vm::startAnalysis),
-            onSettings = { vm.navigate(Screen.Settings) }
+            onSettings = { vm.navigate(Screen.Settings) },
+            onAccount = vm.account?.let { rememberServerAction(vm, Screen.NewAnalysis, vm::openAccount) }
         )
+
+        Screen.Account -> vm.account?.let { account ->
+            AccountScreen(account, back, { vm.navigate(Screen.Terms) }, { vm.navigate(Screen.Privacy) }) {
+                account.loadGigaChat()
+                vm.navigate(Screen.AccountGigaChat)
+            }
+        }
+
+        Screen.AccountGigaChat -> vm.account?.let { account ->
+            PersonalGigaChatScreen(account, back) { vm.navigate(Screen.GigaChat) }
+        }
 
         Screen.About -> AboutScreen(
             themeMode = vm.themeMode,
@@ -207,7 +221,8 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             onBack = back,
             onOpen = vm::openFromHistory,
             onDelete = vm::deleteHistory,
-            onRepeat = vm::repeatFromHistory
+            onRepeat = vm::repeatFromHistory,
+            synced = vm.account?.session != null
         )
 
         Screen.Settings -> SettingsScreen(

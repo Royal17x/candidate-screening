@@ -24,6 +24,7 @@ data class HistoryRecord(
 )
 
 /** Краткая строка для экрана «История». */
+@Serializable
 data class HistoryItem(
     val id: String,
     val repository: String,
@@ -61,7 +62,7 @@ class HistoryStore(private val directory: File, private val maxRecords: Int = 50
         files().sortedByDescending { it.lastModified() }.drop(maxRecords).forEach { it.delete() }
     }
 
-    private fun toHistoryItem(record: HistoryRecord): HistoryItem {
+    internal fun toHistoryItem(record: HistoryRecord): HistoryItem {
         val analysis = record.analysis
         val repository = analysis.repository
         val skills = analysis.result?.skills.orEmpty()

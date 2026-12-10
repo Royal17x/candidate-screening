@@ -67,7 +67,8 @@ fun NewAnalysisScreen(
     onHistory: () -> Unit,
     onInformation: () -> Unit,
     onStart: () -> Unit,
-    onSettings: (() -> Unit)? = null
+    onSettings: (() -> Unit)? = null,
+    onAccount: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -171,6 +172,9 @@ fun NewAnalysisScreen(
                 )
                 if (onSettings != null) {
                     OutlinedPillButton("Настройки анализа", onSettings, icon = R.drawable.ic_settings_2)
+                }
+                if (onAccount != null) {
+                    OutlinedPillButton("Личный кабинет", onAccount)
                 }
             }
         }
