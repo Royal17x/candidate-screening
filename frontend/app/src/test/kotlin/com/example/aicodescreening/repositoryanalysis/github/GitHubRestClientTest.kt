@@ -15,6 +15,20 @@ import org.junit.Test
 
 class GitHubRestClientTest {
     @Test
+    fun smallZipIncludesPythonAndWebSourceAndTheirManifests() = runBlocking {
+        withGitHub { client, requests ->
+            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits()) {}
+
+            assertEquals(
+                mapOf("src/Main.kt" to kotlinSource, "src/app.py" to pythonSource, "web/package.json" to webManifest),
+                snapshot.texts
+            )
+            assertFalse(snapshot.truncated)
+            assertEquals(listOf("/repos/owner/repo/zipball/abc123"), requests.map { it.url })
+        }
+    }
+
+    @Test
     fun usesPinnedSourceFilesInsteadOfDownloadingLargeAssets() = runBlocking {
         withGitHub { client, requests ->
             val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits(), preferFileDownload = true) {}
@@ -100,9 +114,17 @@ class GitHubRestClientTest {
     private fun sampleZip(): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
-            zip.putNextEntry(ZipEntry("owner-repo-abc123/src/Main.kt"))
-            zip.write(kotlinSource.toByteArray())
-            zip.closeEntry()
+            val files = mapOf(
+                "src/Main.kt" to kotlinSource,
+                "src/app.py" to pythonSource,
+                "web/package.json" to webManifest,
+                "web/node_modules/dependency/index.js" to "export const version = 1"
+            )
+            for ((path, text) in files) {
+                zip.putNextEntry(ZipEntry("owner-repo-abc123/$path"))
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
         }
         return bytes.toByteArray()
     }
@@ -110,4 +132,6 @@ class GitHubRestClientTest {
     private data class Request(val url: String, val authorization: String?)
 
     private val kotlinSource = "fun main() = Unit"
+    private val pythonSource = "print('hello')"
+    private val webManifest = """{"dependencies":{"react":"19.0.0"}}"""
 }

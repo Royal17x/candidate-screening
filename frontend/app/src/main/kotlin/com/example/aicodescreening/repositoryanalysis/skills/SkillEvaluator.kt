@@ -3,19 +3,22 @@ package com.example.aicodescreening.repositoryanalysis.skills
 import com.example.aicodescreening.model.Evidence
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
+import com.example.aicodescreening.repositoryanalysis.FileInspector
 import com.example.aicodescreening.repositoryanalysis.RepositoryHeuristics
 import com.example.aicodescreening.repositoryanalysis.codeSnippet
 import com.example.aicodescreening.repositoryanalysis.sourceLines
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
- * Строит матрицу навыков по всем Kotlin-файлам снимка.
+ * Строит матрицу навыков по исходникам снимка.
  * Подтверждено — найдены свидетельства по нескольким критериям; Обсудить — по одному;
  * Недостаточно данных — свидетельств нет, указывается причина (AC-03).
  */
 internal object SkillEvaluator {
     private const val CONTEXT_LINES = 5
 
-    fun evaluate(rubric: Rubric, files: Map<String, String>): List<SkillAssessment> {
+    suspend fun evaluate(rubric: Rubric, files: Map<String, String>): List<SkillAssessment> {
         val sources = files.filterKeys { path -> RepositoryHeuristics.isCodeFile(path) }
         val linesByPath = sources.mapValues { (_, content) -> sourceLines(content) }
         return rubric.skills.map { skill ->
@@ -43,17 +46,18 @@ internal object SkillEvaluator {
 
     private fun insufficientReason(skill: SkillRule, filesCount: Int): String {
         val missing = skill.criteria.joinToString("; ") { it.title.replaceFirstChar { c -> c.lowercase() } }
-        return "В $filesCount Kotlin-файлах не найдено признаков: $missing. Это не нулевая оценка — уточните навык на интервью."
+        return "В $filesCount файлах с кодом не найдено признаков: $missing. Это не нулевая оценка — уточните навык на интервью."
     }
 
-    private fun findEvidence(criterion: Criterion, files: Map<String, List<String>>): Evidence? {
+    private suspend fun findEvidence(criterion: Criterion, files: Map<String, List<String>>): Evidence? {
         // Предпочитаем основной код тестам (кроме тестовых критериев) и файлы с большим числом совпадений.
         var bestMatch: EvidenceMatch? = null
         for ((path, lines) in files) {
+            currentCoroutineContext().ensureActive()
             if (RepositoryHeuristics.isTestFile(path) != criterion.testsOnly) continue
             val hits = lines.indices.filter { index ->
                 val line = lines[index]
-                criterion.pattern.containsMatchIn(line) && !isComment(line)
+                !FileInspector.isComment(line) && criterion.pattern.containsMatchIn(line)
             }
             if (hits.size > (bestMatch?.hits?.size ?: 0)) {
                 bestMatch = EvidenceMatch(path, lines, hits)
@@ -75,11 +79,6 @@ internal object SkillEvaluator {
             code = code,
             question = criterion.question.replace("{file}", fileName)
         )
-    }
-
-    private fun isComment(line: String): Boolean {
-        val trimmed = line.trimStart()
-        return trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")
     }
 
     private data class EvidenceMatch(

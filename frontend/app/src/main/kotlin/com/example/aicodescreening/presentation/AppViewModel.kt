@@ -324,10 +324,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 private fun createRepositoryAnalyzer(): RepositoryAnalyzer {
-    val backendUrl = BuildConfig.BACKEND_URL
-    if (backendUrl.isNotBlank()) {
-        return ServerAnalysisEngine(BackendApi(backendUrl))
-    }
+    val server = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }
+        ?.let { ServerAnalysisEngine(BackendApi(it)) }
     val githubToken = BuildConfig.GITHUB_TOKEN.ifBlank { null }
     val modelKey = BuildConfig.LLM_API_KEY.ifBlank { null }
     val modelClient = if (modelKey == null) {
@@ -340,6 +338,10 @@ private fun createRepositoryAnalyzer(): RepositoryAnalyzer {
         insights = modelClient
     )
     return RepositoryAnalyzer { owner, name, settings, onUpdate ->
-        withContext(Dispatchers.Default) { localEngine.analyze(owner, name, settings, onUpdate) }
+        if (server != null && settings.requestsKotlinServer) {
+            server.analyze(owner, name, settings, onUpdate)
+        } else {
+            withContext(Dispatchers.Default) { localEngine.analyze(owner, name, settings, onUpdate) }
+        }
     }
 }

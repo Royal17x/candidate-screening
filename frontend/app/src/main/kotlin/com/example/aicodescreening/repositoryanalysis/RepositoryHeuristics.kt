@@ -6,6 +6,7 @@ import com.example.aicodescreening.model.Entry
 import com.example.aicodescreening.model.Hotspot
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Question
+import com.example.aicodescreening.model.SourceLanguage
 import com.example.aicodescreening.model.Signal
 import com.example.aicodescreening.model.Tone
 import kotlin.math.roundToInt
@@ -43,45 +44,28 @@ internal class RepositoryHeuristics(
                 path.endsWith("-lock.json")
         }
 
-        /** MVP анализирует только исходники Kotlin (*.kt); скрипты сборки *.kts учитываются как манифесты. */
         fun isCodeFile(path: String): Boolean =
-            !isIgnored(path) && extension(path) == "kt"
+            !isIgnored(path) && !path.endsWith(".d.ts", ignoreCase = true) && SourceLanguage.forPath(path) != null
+
+        private val testDirectory = Regex(
+            """(?:^|/)(?:test|tests|__tests__|commonTest|jvmTest|jsTest|wasmJsTest|nativeTest|iosTest|androidTest|androidUnitTest|androidInstrumentedTest|integrationTest)/""",
+            RegexOption.IGNORE_CASE
+        )
+        private val namedTest = Regex("""[._-](test|spec)\.[a-z]+$|tests?\.(kt|java|py|go|cs|swift|dart|php|rb)$""")
 
         fun isTestFile(path: String): Boolean {
-            val lower = path.lowercase()
-            return lower.contains("/test/") || lower.contains("/tests/") || lower.contains("__tests__") ||
-                lower.startsWith("test/") || lower.startsWith("tests/") ||
-                Regex("[._-](test|spec)\\.[a-z]+$").containsMatchIn(lower) ||
-                Regex("test[s]?\\.(kt|java|py|go)$").containsMatchIn(lower.substringAfterLast('/')) ||
-                lower.substringAfterLast('/').startsWith("test_")
+            val name = path.substringAfterLast('/').lowercase()
+            return testDirectory.containsMatchIn(path) || namedTest.containsMatchIn(name) || name.startsWith("test_")
         }
 
-        fun languageName(path: String): String = when (extension(path)) {
-            "kt", "kts" -> "Kotlin"
-            "java" -> "Java"
-            "ts", "tsx" -> "TypeScript"
-            "js", "jsx", "mjs" -> "JavaScript"
-            "py" -> "Python"
-            "go" -> "Go"
-            "rs" -> "Rust"
-            "swift" -> "Swift"
-            "dart" -> "Dart"
-            "cs" -> "C#"
-            "rb" -> "Ruby"
-            "php" -> "PHP"
-            "vue" -> "Vue"
-            "sql" -> "SQL"
-            "sh" -> "Shell"
-            "c", "h" -> "C"
-            "cpp", "cc", "hpp" -> "C++"
-            else -> extension(path).uppercase()
-        }
+        fun languageName(path: String): String =
+            SourceLanguage.forPath(path)?.title ?: extension(path).uppercase()
     }
 
     /** Выбирает из снимка файлы, для которых нужно посчитать сложность и найти ключевые участки. */
     fun selectCandidates(entries: List<Entry>, limit: Int): List<Entry> {
         return entries
-            .filter { !it.isDirectory && isCodeFile(it.path) && it.size in 200..200_000 }
+            .filter { !it.isDirectory && isCodeFile(it.path) && it.size in 1..200_000 }
             .filterNot { isTestFile(it.path) }
             .sortedByDescending { pathScore(it) }
             .take(limit)
@@ -120,7 +104,7 @@ internal class RepositoryHeuristics(
             .mapNotNull { (key, hits) -> Topics.byKey(key)?.let { it to hits * profile.topicWeight(key) } }
             .sortedByDescending { it.second }
         val (topic, weightedHits) = ranked.firstOrNull() ?: return null
-        if (weightedHits < 2.0) return null
+        if (weightedHits < 0.9) return null
 
         val complexityScore = metrics.maxNesting * 2.0 +
             metrics.branches / 4.0 +
@@ -249,8 +233,6 @@ internal class RepositoryHeuristics(
         val layers = directories.count { it in layerNames }
         val hasCi = files.any { it.path.startsWith(".github/workflows/") || it.path.endsWith(".gitlab-ci.yml") }
         val hasDocker = files.any { extension(it.path) == "dockerfile" || it.path.contains("docker-compose") }
-        // Kotlin — статически типизированный язык, проект всегда получает этот балл зрелости.
-        val typed = true
         val hasReadme = readme != null && readme.length > 200
 
         val strengths = ArrayList<String>()
@@ -276,8 +258,7 @@ internal class RepositoryHeuristics(
                 signals += Signal("Тесты: нет", Tone.WARNING)
             }
             testRatio < 0.15 -> {
-                weaknesses += "тестами покрыта небольшая часть кода"
-                signals += Signal("Тесты: средне", Tone.WARNING)
+                signals += Signal("Тестовых файлов: мало", Tone.WARNING)
             }
             else -> {
                 strengths += "заметная доля автотестов"
@@ -293,7 +274,6 @@ internal class RepositoryHeuristics(
         if (architectureStrong) maturity += 2 else if (layers >= 1) maturity += 1
         if (testFiles.isNotEmpty()) maturity += 1
         if (testRatio >= 0.15) maturity += 1
-        if (typed) maturity += 1
         if (hasCi) maturity += 1
         if (hasReadme) maturity += 1
         if (hotspots.count { it.complexity == Complexity.HIGH } >= 2) maturity += 1

@@ -1,9 +1,10 @@
 package com.example.aicodescreening.repositoryanalysis
 
 import com.example.aicodescreening.model.Level
+import com.example.aicodescreening.model.SourceLanguage
 
 /**
- * Тема, по которой участок Kotlin-кода может быть интересен на интервью.
+ * Тема, по которой участок кода может быть интересен на интервью.
  * Ключевые слова ищутся в тексте файла, подсказки — в пути к нему.
  */
 internal data class Topic(
@@ -24,7 +25,7 @@ private fun kw(vararg words: String): Regex =
         RegexOption.IGNORE_CASE
     )
 
-/** Темы Kotlin-проекта (MVP анализирует только Kotlin). */
+/** Темы ключевых участков и вопросы для интервью. */
 internal object Topics {
     val coroutines = Topic(
         key = "coroutines",
@@ -120,7 +121,8 @@ internal object Topics {
         key = "network",
         title = "Работа с сетью",
         category = "Сеть",
-        keywords = kw("Retrofit", "OkHttp", "HttpClient", "@GET", "@POST", "@Body", "Interceptor", "ktor", "get", "post", "routing", "call.respond", "Serializable", "Json"),
+        keywords = Regex(CodeSignals.http.pattern + "|" +
+            kw("Retrofit", "OkHttp", "HttpClient", "@GET", "@POST", "@Body", "Interceptor", "ktor", "Serializable").pattern),
         pathHints = listOf("api", "network", "remote", "client", "routes", "http"),
         description = "HTTP-клиент или сервер, сериализация и контракты API.",
         whyImportant = "Показывает, как кандидат проектирует контракты и обрабатывает сетевые сбои.",
@@ -142,7 +144,8 @@ internal object Topics {
         key = "database",
         title = "Хранение данных",
         category = "Данные",
-        keywords = kw("@Entity", "@Dao", "@Query", "@Insert", "@Transaction", "RoomDatabase", "DataStore", "SharedPreferences", "transaction", "Exposed", "JdbcTemplate", "SQL", "select", "insert"),
+        keywords = Regex(CodeSignals.persistence.pattern + "|" +
+            kw("@Entity", "@Dao", "@Query", "@Insert", "@Transaction", "DataStore", "Exposed", "SQL").pattern),
         pathHints = listOf("db", "database", "dao", "entity", "storage", "local", "migration"),
         description = "Локальная база, запросы, транзакции и миграции.",
         whyImportant = "Проверяет понимание транзакций, миграций и консистентности данных.",
@@ -164,7 +167,8 @@ internal object Topics {
         key = "errors",
         title = "Обработка ошибок",
         category = "Надёжность",
-        keywords = kw("try", "catch", "runCatching", "Result", "sealed", "throw", "Exception", "retry", "timeout", "onFailure", "getOrElse", "CancellationException"),
+        keywords = Regex(CodeSignals.errors.pattern + "|" +
+            kw("retry", "timeout", "onFailure", "CancellationException").pattern),
         pathHints = listOf("error", "exception", "result", "failure"),
         description = "Перехват ошибок, типизированные результаты и восстановление после сбоев.",
         whyImportant = "Показывает, думает ли кандидат о сбоях сети, отмене корутин и понятных сообщениях пользователю.",
@@ -207,7 +211,7 @@ internal object Topics {
         key = "testing",
         title = "Тестирование",
         category = "Тесты",
-        keywords = kw("@Test", "assertEquals", "assertTrue", "runTest", "mockk", "every", "coEvery", "verify", "Turbine", "@Before", "createComposeRule"),
+        keywords = CodeSignals.tests,
         pathHints = listOf("test", "androidtest"),
         description = "Автотесты и подходы к проверке поведения.",
         whyImportant = "Проверяет, умеет ли кандидат выбирать, что и как тестировать.",
@@ -216,7 +220,7 @@ internal object Topics {
                 "Что проверяет тест в {file} и какой случай в нём не покрыт?"
             ),
             Level.MIDDLE to listOf(
-                "Почему в {file} подменены именно эти зависимости? Как тестируются корутины?"
+                "Какие зависимости из {file} стоит подменить и какие сценарии проверить интеграционным тестом?"
             ),
             Level.SENIOR to listOf(
                 "Как бы вы выстроили пирамиду тестирования для модуля из {file}?"
@@ -224,9 +228,56 @@ internal object Topics {
         )
     )
 
-    val all: List<Topic> = listOf(
-        coroutines, flow, compose, architecture, network, database, errors, security, testing
+    private val web = Topic(
+        "web_ui", "Веб-интерфейс", "Веб-интерфейс", CodeSignals.webUi, emptyList(),
+        "Компоненты, формы и состояние веб-страницы.",
+        "Помогает обсудить взаимодействие с интерфейсом и изменение состояния.",
+        mapOf(
+            Level.JUNIOR to listOf("Как пользователь взаимодействует с компонентом из {file}?"),
+            Level.MIDDLE to listOf("Как в {file} разделены состояние, отрисовка и обработка событий?"),
+            Level.SENIOR to listOf("Как проверить доступность и отзывчивость интерфейса из {file}?")
+        )
     )
+
+    private val rpc = Topic(
+        "rpc", "Удалённые вызовы и контракты", "RPC", CodeSignals.rpc, emptyList(),
+        "Описание сервисов, клиентские вызовы и серверная обработка.",
+        "Изменения контракта влияют на взаимодействие приложений и обработку сбоев.",
+        mapOf(
+            Level.JUNIOR to listOf("Где в {file} начинается удалённый вызов и где он обрабатывается?"),
+            Level.MIDDLE to listOf("Что будет с запросом из {file} при отмене или разрыве соединения?"),
+            Level.SENIOR to listOf("Как безопасно менять контракт из {file}, если клиент и сервер обновляются отдельно?")
+        )
+    )
+
+    private val mobileUi = Topic(
+        "mobile_ui", "Мобильный интерфейс", "Мобильная разработка", CodeSignals.mobileUi, emptyList(),
+        "Описание экрана и взаимодействие с его состоянием.",
+        "Жизненный цикл экрана влияет на подписки и сохранение состояния.",
+        mapOf(
+            Level.JUNIOR to listOf("Какие данные нужны экрану из {file}?"),
+            Level.MIDDLE to listOf("Что случится с состоянием из {file} при закрытии экрана?"),
+            Level.SENIOR to listOf("Как протестировать компонент из {file} при смене состояния приложения?")
+        )
+    )
+
+    private val desktopUi = Topic(
+        "desktop_ui", "Оконный интерфейс", "Десктопная разработка", CodeSignals.desktopUi, emptyList(),
+        "Создание окна и обработка событий приложения.",
+        "Долгие операции в потоке интерфейса могут сделать окно неотзывчивым.",
+        mapOf(
+            Level.JUNIOR to listOf("За какое окно или действие отвечает {file}?"),
+            Level.MIDDLE to listOf("Какие операции в {file} стоит перенести из потока интерфейса?"),
+            Level.SENIOR to listOf("Как вы протестируете обработку событий из {file} без запуска окна?")
+        )
+    )
+
+    private val common = listOf(architecture, network, database, errors, security, testing, web, rpc, mobileUi, desktopUi)
+    private val kotlin = listOf(coroutines, flow, compose) + common
+    val all: List<Topic> = kotlin
+
+    fun forFile(path: String): List<Topic> =
+        if (SourceLanguage.forPath(path) == SourceLanguage.KOTLIN) kotlin else common
 
     fun byKey(key: String): Topic? = all.firstOrNull { it.key == key }
 }

@@ -43,6 +43,7 @@ internal object FileInspector {
         var documented = 0
         var previousWasComment = false
         val hits = HashMap<String, Int>()
+        val topics = Topics.forFile(path)
         val indentUnit = detectIndent(lines)
         val usesBraces = content.count { it == '{' } > lines.size / 20
 
@@ -52,7 +53,7 @@ internal object FileInspector {
                 previousWasComment = false
                 continue
             }
-            val isComment = commentStart.containsMatchIn(line)
+            val isComment = isComment(line)
             if (isComment) {
                 comments++
             } else {
@@ -75,7 +76,7 @@ internal object FileInspector {
             }
 
             if (!isComment) {
-                for (topic in Topics.all) {
+                for (topic in topics) {
                     if (topic.keywords.containsMatchIn(trimmed)) {
                         hits[topic.key] = (hits[topic.key] ?: 0) + 1
                     }
@@ -85,9 +86,10 @@ internal object FileInspector {
         }
 
         val lowerPath = path.lowercase()
-        for (topic in Topics.all) {
+        for (topic in topics) {
+            val count = hits[topic.key] ?: continue
             if (topic.pathHints.any { lowerPath.contains(it) }) {
-                hits[topic.key] = (hits[topic.key] ?: 0) + 3
+                hits[topic.key] = count + 3
             }
         }
 
@@ -103,6 +105,8 @@ internal object FileInspector {
             topicHits = hits
         )
     }
+
+    fun isComment(line: String): Boolean = commentStart.containsMatchIn(line)
 
     private fun detectIndent(lines: List<String>): Int {
         val indents = lines.asSequence()

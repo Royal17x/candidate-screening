@@ -30,7 +30,7 @@ internal object RepositoryTree {
             throw GitHubException(GitHubFailure.UNAVAILABLE, "GitHub вернул некорректное дерево коммита", error)
         }
         val entries = mutableListOf<Entry>()
-        val kotlinFiles = mutableListOf<TreeItem>()
+        val sourceFiles = mutableListOf<TreeItem>()
         val supportingFiles = mutableListOf<TreeItem>()
         for (item in tree.items) {
             currentCoroutineContext().ensureActive()
@@ -39,9 +39,8 @@ internal object RepositoryTree {
             val isDirectory = item.type == "tree"
             entries += Entry(item.path, isDirectory, item.size?.coerceAtLeast(0) ?: 0)
             if (item.type != "blob" || (item.mode != "100644" && item.mode != "100755")) continue
-            if (RepositoryHeuristics.isIgnored(item.path)) continue
             when (RepositoryArchive.fileKind(item.path)) {
-                RepositoryArchive.FileKind.KOTLIN -> kotlinFiles += item
+                RepositoryArchive.FileKind.SOURCE -> sourceFiles += item
                 RepositoryArchive.FileKind.TEXT -> supportingFiles += item
                 RepositoryArchive.FileKind.SKIP -> Unit
             }
@@ -50,7 +49,7 @@ internal object RepositoryTree {
         var partial = tree.truncated
         var remainingTextBytes = limits.maxTextBytes
         val selected = mutableListOf<Pair<String, Int>>()
-        // Сначала резервируем место для Kotlin. Из конфигураций в приоритете README и корневые файлы сборки.
+        // Сначала резервируем место для исходников. Из конфигураций в приоритете README и корневые файлы сборки.
         fun selectFiles(candidates: List<TreeItem>, maxFiles: Int) {
             var fileCount = 0
             for (item in candidates) {
@@ -66,7 +65,9 @@ internal object RepositoryTree {
                 fileCount++
             }
         }
-        selectFiles(kotlinFiles.sortedBy { RepositoryHeuristics.isTestFile(it.path) }, limits.maxKotlinFiles)
+        val (tests, applicationFiles) = sourceFiles.partition { RepositoryHeuristics.isTestFile(it.path) }
+        val preferredTests = tests.take(limits.maxSourceFiles / 5)
+        selectFiles(preferredTests + applicationFiles + tests.drop(preferredTests.size), limits.maxSourceFiles)
         selectFiles(supportingFiles.sortedBy { it.path.count { char -> char == '/' } }, MAX_SUPPORTING_FILES)
 
         val texts = linkedMapOf<String, String>()

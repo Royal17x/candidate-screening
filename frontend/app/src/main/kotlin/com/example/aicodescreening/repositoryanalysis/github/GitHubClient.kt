@@ -49,15 +49,15 @@ data class RepositoryInfo(
 /** Снимок репозитория на конкретном коммите: дерево файлов и тексты нужных для анализа файлов. */
 data class RepositorySnapshot(
     val entries: List<Entry>,
-    /** Путь → текст: Kotlin-исходники, скрипты сборки (*.kts), каталог версий (*.toml), README. */
+    /** Путь → текст: исходники, манифесты проекта и корневой README. */
     val texts: Map<String, String>,
     /** true, если получена только часть дерева или нужных для анализа файлов. */
     val truncated: Boolean
 )
 
-/** Ограничения снимка (NFR: проект до 500 Kotlin-файлов и 20 МБ исходников). */
+/** Ограничения снимка для анализа на устройстве. */
 data class SnapshotLimits(
-    val maxKotlinFiles: Int = 500,
+    val maxSourceFiles: Int = 500,
     val maxTextBytes: Long = 20L * 1024 * 1024,
     val maxDownloadBytes: Long = 60L * 1024 * 1024,
     val maxFileBytes: Int = 200_000

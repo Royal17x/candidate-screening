@@ -1,5 +1,6 @@
 package com.example.aicodescreening.repositoryanalysis.skills
 
+import com.example.aicodescreening.model.SourceLanguage
 import com.example.aicodescreening.repositoryanalysis.RoleProfile
 
 /** Критерий навыка: что ищем в коде, как это объяснить и о чём спросить. */
@@ -394,9 +395,24 @@ internal object Rubrics {
         )
     )
 
-    fun forRole(profile: RoleProfile): Rubric = when (profile.key) {
-        "backend" -> backend
+    fun forProject(
+        profile: RoleProfile,
+        languages: List<SourceLanguage>,
+        technologies: List<String>
+    ): Rubric = when (profile.key) {
+        "backend" -> when {
+            "kotlinx.rpc" in technologies -> ProjectRubrics.rpcBackend
+            languages.all { it == SourceLanguage.KOTLIN } -> backend
+            else -> ProjectRubrics.backend
+        }
+        "frontend" -> ProjectRubrics.frontend
+        "full_stack" -> ProjectRubrics.fullStack
+        "desktop" -> ProjectRubrics.desktop
         "kmp" -> multiplatform
-        else -> android
+        else -> when {
+            "Android" in technologies && SourceLanguage.KOTLIN in languages -> android
+            "Kotlin Multiplatform" in technologies -> multiplatform
+            else -> ProjectRubrics.mobile
+        }
     }
 }

@@ -106,10 +106,89 @@ class AnalysisEngineTest {
     }
 
     @Test
-    fun repositoryWithoutKotlinIsRejected() = runTest {
-        val files = mapOf("README.md" to "# Проект на Python\n", "main.py" to "print('hi')")
-        expectFailure(AnalysisFailure.Code.NO_KOTLIN, FakeGitHub(files, sha))
+    fun repositoryWithoutSupportedSourceFilesIsRejected() = runTest {
+        val files = mapOf("README.md" to "# Документация проекта\n", "logo.svg" to "<svg/>")
+        expectFailure(AnalysisFailure.Code.NO_SUPPORTED_CODE, FakeGitHub(files, sha))
     }
+
+    @Test
+    fun fullStackReportUsesEvidenceFromBothWebAndPython() = runTest {
+        val files = mapOf(
+            "web/package.json" to """{"dependencies":{"react":"19.0.0"}}""",
+            "web/src/Contact.tsx" to """
+                export function Contact() {
+                    const [email, setEmail] = useState("");
+                    const [pending, setPending] = useState(false);
+                    return <form aria-label="Contact"><label htmlFor="email">Email</label></form>;
+                }
+            """.trimIndent(),
+            "server/pyproject.toml" to """dependencies = ["fastapi"]""",
+            "server/routes.py" to """
+                from fastapi import FastAPI
+                from pydantic import BaseModel
+                class ContactRequest(BaseModel):
+                    email: str
+                @app.post("/contact")
+                def send_contact(request: ContactRequest):
+                    try:
+                        persist(request)
+                    except ValueError:
+                        raise InvalidContact()
+            """.trimIndent()
+        )
+        val report = analyze(files, Roles.FULL_STACK)
+        assertEquals("full-stack-1.0", report.rubricVersion)
+        assertTrue(report.technologies.containsAll(listOf("TypeScript", "Python", "React", "FastAPI")))
+        assertTrue("Kotlin" !in report.technologies)
+        assertTrue(report.skills.single { it.id == "web_ui" }.evidence.all { it.path.endsWith(".tsx") })
+        assertTrue(report.skills.single { it.id == "http" }.evidence.any { it.path.endsWith(".py") })
+        assertTrue(report.hotspots.any { it.language == "TypeScript" && it.code.isNotEmpty() })
+    }
+
+    @Test
+    fun kotlinMultiplatformRpcLibraryUsesServiceContractRubric() = runTest {
+        val files = mapOf(
+            "build.gradle.kts" to """plugins { id("org.jetbrains.kotlinx.rpc.plugin"); kotlin("multiplatform") }""",
+            "sample/src/commonMain/kotlin/GreetingService.kt" to """
+                import kotlinx.rpc.annotations.Rpc
+                @Rpc
+                interface GreetingService {
+                    suspend fun greet(request: GreetingRequest): String
+                }
+                @Serializable
+                data class GreetingRequest(val name: String)
+            """.trimIndent()
+        )
+        val report = analyze(files, Roles.BACKEND)
+        assertEquals("backend-rpc-1.0", report.rubricVersion)
+        assertTrue(report.technologies.containsAll(listOf("Kotlin", "Kotlin Multiplatform", "kotlinx.rpc")))
+        assertEquals(SkillStatus.CONFIRMED, report.skills.single { it.id == "rpc" }.status)
+        assertTrue(report.questions.any { it.id == "skill-rpc" })
+        assertTrue(report.hotspots.any { it.code.isNotEmpty() })
+    }
+
+    @Test
+    fun mobileAndDesktopUseTheirOwnRubricsAndDetectLanguages() = runTest {
+        val ios = analyze(
+            mapOf("MainView.swift" to "import SwiftUI\nstruct MainView: View {\n @State var ready = false\n}"),
+            Roles.MOBILE
+        )
+        assertEquals("mobile-1.0", ios.rubricVersion)
+        assertEquals(SkillStatus.CONFIRMED, ios.skills.single { it.id == "mobile_ui" }.status)
+        assertTrue("Swift" in ios.technologies)
+
+        val desktop = analyze(
+            mapOf("MainWindow.cs" to "class MainWindow {\n public ICommand OpenFileCommand { get; set; }\n}"),
+            Roles.DESKTOP
+        )
+        assertEquals("desktop-1.0", desktop.rubricVersion)
+        assertEquals(SkillStatus.CONFIRMED, desktop.skills.single { it.id == "desktop_ui" }.status)
+        assertTrue("C#" in desktop.technologies)
+    }
+
+    private suspend fun analyze(files: Map<String, String>, role: String) = requireNotNull(
+        AnalysisEngine(FakeGitHub(files, sha)).analyze("example", "demo", settings.copy(role = role)) {}.result
+    )
 
     private suspend fun expectFailure(code: AnalysisFailure.Code, github: GitHubSource) {
         try {
@@ -149,8 +228,9 @@ class AnalysisEngineTest {
             }.toSet()
             val entries = (dirs.map { Entry(it, true, 0) } + files.map { (path, text) -> Entry(path, false, text.length.toLong()) })
                 .sortedBy { it.path }
-            // Как и настоящий клиент, отдаём тексты только Kotlin-файлов, скриптов сборки и README.
-            val texts = files.filterKeys { it.endsWith(".kt") || it.endsWith(".kts") || it.endsWith(".toml") || it.startsWith("README") }
+            val texts = files.filterKeys {
+                RepositoryHeuristics.isCodeFile(it) || TechDetector.isManifest(it) || it.startsWith("README")
+            }
             return RepositorySnapshot(entries, texts, truncated = false)
         }
     }

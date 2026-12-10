@@ -1,6 +1,8 @@
 package com.example.aicodescreening.repositoryanalysis.github
 
 import com.example.aicodescreening.model.Entry
+import com.example.aicodescreening.repositoryanalysis.RepositoryHeuristics
+import com.example.aicodescreening.repositoryanalysis.TechDetector
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.currentCoroutineContext
@@ -13,7 +15,7 @@ internal object RepositoryArchive {
     suspend fun read(archive: ZipInputStream, limits: SnapshotLimits): RepositorySnapshot {
         val entries = mutableListOf<Entry>()
         val texts = linkedMapOf<String, String>()
-        var kotlinFiles = 0
+        var sourceFiles = 0
         var textBytes = 0L
         var truncated = false
 
@@ -30,9 +32,9 @@ internal object RepositoryArchive {
             }
 
             val kind = fileKind(path)
-            val isKotlin = kind == FileKind.KOTLIN
-            val kotlinLimitReached = isKotlin && kotlinFiles >= limits.maxKotlinFiles
-            val bytes = if (kind == FileKind.SKIP || kotlinLimitReached) {
+            val isSource = kind == FileKind.SOURCE
+            val sourceLimitReached = isSource && sourceFiles >= limits.maxSourceFiles
+            val bytes = if (kind == FileKind.SKIP || sourceLimitReached) {
                 null
             } else {
                 readLimited(archive, limits.maxFileBytes)
@@ -42,13 +44,13 @@ internal object RepositoryArchive {
             entries += Entry(path, isDirectory = false, size = size)
 
             if (bytes == null || textBytes + bytes.size > limits.maxTextBytes || looksBinary(bytes)) {
-                if (isKotlin) truncated = true
+                if (isSource) truncated = true
                 continue
             }
 
             texts[path] = bytes.toString(Charsets.UTF_8)
             textBytes += bytes.size
-            if (isKotlin) kotlinFiles++
+            if (isSource) sourceFiles++
         }
 
         return RepositorySnapshot(entries, texts, truncated)
@@ -62,7 +64,7 @@ internal object RepositoryArchive {
         return false
     }
 
-    enum class FileKind { KOTLIN, TEXT, SKIP }
+    enum class FileKind { SOURCE, TEXT, SKIP }
 
     fun fileKind(path: String): FileKind {
         val fileName = path.substringAfterLast('/').lowercase()
@@ -71,8 +73,9 @@ internal object RepositoryArchive {
         if (isLocalConfiguration || isSigningKey) return FileKind.SKIP
 
         return when {
-            fileName.endsWith(".kt") -> FileKind.KOTLIN
-            fileName.endsWith(".kts") || fileName.endsWith(".toml") -> FileKind.TEXT
+            RepositoryHeuristics.isIgnored(path) -> FileKind.SKIP
+            RepositoryHeuristics.isCodeFile(path) -> FileKind.SOURCE
+            TechDetector.isManifest(path) -> FileKind.TEXT
             fileName.startsWith("readme") && '/' !in path -> FileKind.TEXT
             else -> FileKind.SKIP
         }

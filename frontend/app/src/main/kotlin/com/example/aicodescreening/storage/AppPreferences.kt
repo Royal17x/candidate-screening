@@ -21,14 +21,15 @@ class AppPreferences(context: Context) {
 
     var settings: AnalysisSettings
         get() = AnalysisSettings(
-            role = prefs.getString("role", null)?.takeIf { it in Roles.all } ?: Roles.default,
+            role = Roles.fromSavedTitle(prefs.getString("role", null)),
             level = Level.entries.firstOrNull { it.name == prefs.getString("level", null) } ?: Level.MIDDLE,
             analyzeReadme = prefs.getBoolean("readme", true),
             factors = AnalysisFactors(
                 structure = prefs.getBoolean("f_structure", true),
                 technologies = prefs.getBoolean("f_tech", true),
                 roleHotspots = prefs.getBoolean("f_hotspots", true)
-            )
+            ),
+            useKotlinServer = prefs.getBoolean("use_kotlin_server", false)
         )
         set(value) = prefs.edit {
             putString("role", value.role)
@@ -37,6 +38,7 @@ class AppPreferences(context: Context) {
             putBoolean("f_structure", value.factors.structure)
             putBoolean("f_tech", value.factors.technologies)
             putBoolean("f_hotspots", value.factors.roleHotspots)
+            putBoolean("use_kotlin_server", value.useKotlinServer)
         }
 
     private companion object {

@@ -10,6 +10,7 @@ import com.example.aicodescreening.model.Metrics
 import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
+import com.example.aicodescreening.model.SourceLanguage
 import com.example.aicodescreening.model.StageState
 import com.example.aicodescreening.repositoryanalysis.github.GitHubException
 import com.example.aicodescreening.repositoryanalysis.github.GitHubFailure
@@ -27,7 +28,7 @@ import kotlinx.coroutines.ensureActive
 
 /** Ошибка анализа с кодом для понятного сообщения на экране «Новый анализ». */
 class AnalysisFailure(val code: Code, message: String) : Exception(message) {
-    enum class Code { NOT_ACCESSIBLE, EMPTY, NO_KOTLIN, TOO_LARGE, RATE_LIMITED, NETWORK }
+    enum class Code { NOT_ACCESSIBLE, EMPTY, NO_SUPPORTED_CODE, TOO_LARGE, RATE_LIMITED, NETWORK }
 }
 
 /**
@@ -66,36 +67,38 @@ class AnalysisEngine(
         val snapshot = downloadSnapshot(owner, name, progress)
         val entries = snapshot.entries
 
-        // Рубрика проверяет все доступные Kotlin-файлы, включая тесты.
-        val kotlinSources = snapshot.texts.filterKeys { RepositoryHeuristics.isCodeFile(it) }
-        if (kotlinSources.isEmpty()) {
+        val sources = snapshot.texts.filterKeys { RepositoryHeuristics.isCodeFile(it) }
+        if (sources.isEmpty()) {
             throw AnalysisFailure(
-                AnalysisFailure.Code.NO_KOTLIN,
+                AnalysisFailure.Code.NO_SUPPORTED_CODE,
                 if (snapshot.truncated) {
-                    "В доступной части репозитория не удалось прочитать Kotlin-код."
+                    "В доступной части репозитория не удалось прочитать исходный код."
                 } else {
-                    "В репозитории нет Kotlin-кода. MVP анализирует только Kotlin-проекты"
+                    "В репозитории нет файлов поддерживаемых языков. Поддерживаются " + SourceLanguage.titles + "."
                 }
             )
         }
+        val languages = sources.keys.mapNotNull(SourceLanguage::forPath)
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
         val readme = if (settings.analyzeReadme) snapshot.readmeExcerpt() else null
-        val technologies = if (settings.factors.technologies) snapshot.detectTechnologies() else emptyList()
-        val relatedStack = technologies.drop(1).take(2)
+        val projectStack = snapshot.detectTechnologies(languages)
+        val technologies = if (settings.factors.technologies) projectStack else emptyList()
+        val relatedStack = technologies.take(3)
         val skillsDescription = relatedStack.takeIf { it.isNotEmpty() }
             ?.let { "Проверяем ${it.joinToString(", ")} с учётом роли" }
         progress.update {
-            it.copy(progress = 30, filesTotal = kotlinSources.size)
-                .withStage(AnalysisStep.STRUCTURE, StageState.DONE, structureNote(kotlinSources.size, snapshot.truncated))
+            it.copy(progress = 30, filesTotal = sources.size)
+                .withStage(AnalysisStep.STRUCTURE, StageState.DONE, structureNote(sources.size, snapshot.truncated))
                 .withStage(AnalysisStep.SKILLS, StageState.ACTIVE, skillsDescription)
         }
 
-        val rubric = Rubrics.forRole(heuristics.profile)
-        val skills = SkillEvaluator.evaluate(rubric, kotlinSources)
-        val candidates = heuristics.selectCandidates(entries.filter { it.path in kotlinSources }, maxHotspotCandidates)
-        val inspected = inspectCandidates(candidates, kotlinSources, liveInsight(skills), progress)
+        val rubric = Rubrics.forProject(heuristics.profile, languages, projectStack)
+        val skills = SkillEvaluator.evaluate(rubric, sources)
+        val candidates = heuristics.selectCandidates(entries.filter { it.path in sources }, maxHotspotCandidates)
+        val inspected = inspectCandidates(candidates, sources, liveInsight(skills), progress)
         val confirmedCount = skills.count { it.status == SkillStatus.CONFIRMED }
         progress.update {
-            it.copy(progress = 84, filesProcessed = kotlinSources.size)
+            it.copy(progress = 84, filesProcessed = sources.size)
                 .withStage(AnalysisStep.SKILLS, StageState.DONE, "Навыков подтверждено: $confirmedCount из ${skills.size}")
                 .withStage(AnalysisStep.HOTSPOTS, StageState.ACTIVE)
         }
@@ -194,11 +197,11 @@ class AnalysisEngine(
         return snapshot
     }
 
-    private fun RepositorySnapshot.detectTechnologies(): List<String> {
+    private fun RepositorySnapshot.detectTechnologies(languages: List<SourceLanguage>): List<String> {
         val manifests = texts.filterKeys { path ->
-            path.substringAfterLast('/').lowercase() in TechDetector.manifestNames && !RepositoryHeuristics.isIgnored(path)
+            TechDetector.isManifest(path) && !RepositoryHeuristics.isIgnored(path)
         }
-        return TechDetector.detect(entries, manifests)
+        return TechDetector.detect(entries, manifests, languages)
     }
 
     private fun RepositorySnapshot.readmeExcerpt(): String? =
@@ -207,19 +210,19 @@ class AnalysisEngine(
 
     private suspend fun inspectCandidates(
         candidates: List<Entry>,
-        kotlinSources: Map<String, String>,
+        sources: Map<String, String>,
         insight: String?,
         progress: Progress
     ): List<FileMetrics> = candidates.mapIndexed { index, entry ->
         currentCoroutineContext().ensureActive()
-        val metrics = FileInspector.inspect(entry.path, kotlinSources.getValue(entry.path))
+        val metrics = FileInspector.inspect(entry.path, sources.getValue(entry.path))
         val inspected = index + 1
         if (inspected % 5 == 0 || inspected == candidates.size) {
             val share = inspected.toDouble() / candidates.size
             progress.update { current ->
                 current.copy(
                     progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
-                    filesProcessed = (kotlinSources.size * share).roundToInt().coerceAtMost(kotlinSources.size),
+                    filesProcessed = (sources.size * share).roundToInt().coerceAtMost(sources.size),
                     liveInsight = if (inspected >= maxOf(3, candidates.size / 3)) insight else current.liveInsight
                 )
             }
@@ -262,11 +265,11 @@ class AnalysisEngine(
             q.copy(id = if (q.id.startsWith("skill-")) q.id else "q${index + 1}", number = index + 1)
         }
 
-    private fun structureNote(kotlinFiles: Int, truncated: Boolean): String =
+    private fun structureNote(sourceFiles: Int, truncated: Boolean): String =
         if (truncated) {
-            "Kotlin-файлов: $kotlinFiles (снимок получен частично)"
+            "Файлов с кодом: $sourceFiles (снимок получен частично)"
         } else {
-            "Kotlin-файлов: $kotlinFiles; определены модули и зависимости"
+            "Файлов с кодом: $sourceFiles. Определены модули и зависимости."
         }
 
     /** Переводит ошибки GitHub в ошибки анализа с текстом для пользователя. */

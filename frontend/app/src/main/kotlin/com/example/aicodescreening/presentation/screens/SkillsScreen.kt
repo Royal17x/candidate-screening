@@ -35,6 +35,7 @@ import com.example.aicodescreening.model.Evidence
 import com.example.aicodescreening.model.RepositoryInfo
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
+import com.example.aicodescreening.model.SourceLanguage
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.CodeBlock
 import com.example.aicodescreening.presentation.components.DrawableIcon
@@ -209,7 +210,8 @@ private fun EvidenceCard(
             MetadataChip("Строки ${evidence.startLine}–${evidence.endLine}", SurfaceContainer, OnSurfaceVariant)
             repository.shortSha?.let { MetadataChip("Коммит $it", SurfaceContainer, OnSurfaceVariant) }
         }
-        CodeBlock(evidence.code, "Kotlin", onCopy = onCopy)
+        val language = SourceLanguage.forPath(evidence.path)?.title ?: evidence.path.substringAfterLast('.')
+        CodeBlock(evidence.code, language, onCopy = onCopy)
         Text(evidence.explanation, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
         Column(
             modifier = Modifier

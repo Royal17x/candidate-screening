@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.aicodescreening.R
+import com.example.aicodescreening.BuildConfig
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.presentation.StartProblem
@@ -81,7 +82,7 @@ fun NewAnalysisScreen(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Настройте контекст", style = MaterialTheme.typography.headlineSmall, color = OnSurface)
                 Text(
-                    "Роль и уровень задают рубрику навыков, по которой проверяется код.",
+                    "Роль и уровень задают рубрику навыков. Языки определяются по файлам репозитория.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = OnSurfaceVariant
                 )
@@ -97,7 +98,10 @@ fun NewAnalysisScreen(
                     leadingIcon = { DrawableIcon(R.drawable.ic_search, 24.dp, tint = OnSurfaceVariant) },
                     singleLine = true,
                     isError = urlError,
-                    supportingText = { Text(repositoryLinkHint(problem)) },
+                    supportingText = {
+                        val serverMode = settings.requestsKotlinServer && BuildConfig.BACKEND_URL.isNotBlank()
+                        Text(repositoryLinkHint(problem, serverMode))
+                    },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Done,
@@ -133,6 +137,15 @@ fun NewAnalysisScreen(
                     checked = settings.analyzeReadme,
                     onCheckedChange = { onSettingsChange(settings.copy(analyzeReadme = it)) }
                 )
+                if (BuildConfig.BACKEND_URL.isNotBlank() && Roles.supportsKotlinServer(settings.role)) {
+                    SettingRow(
+                        icon = R.drawable.ic_file_text,
+                        title = "Серверный анализ Kotlin",
+                        caption = "Для Kotlin Backend и Android. Выключите для анализа других языков на устройстве.",
+                        checked = settings.useKotlinServer,
+                        onCheckedChange = { onSettingsChange(settings.copy(useKotlinServer = it)) }
+                    )
+                }
             }
 
             Column(
@@ -172,9 +185,13 @@ private fun SettingRow(
     }
 }
 
-private fun repositoryLinkHint(problem: StartProblem?): String {
+private fun repositoryLinkHint(problem: StartProblem?, useKotlinServer: Boolean): String {
     if (problem == null || problem.message.isBlank()) {
-        return "Публичные репозитории GitHub с Kotlin-кодом"
+        return if (useKotlinServer) {
+            "Публичные репозитории GitHub с Kotlin-кодом"
+        } else {
+            "Публичные репозитории GitHub"
+        }
     }
     val example = problem.example
     if (example != null && !problem.message.contains(example)) {

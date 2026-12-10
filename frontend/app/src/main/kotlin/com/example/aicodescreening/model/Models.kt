@@ -24,14 +24,23 @@ data class AnalysisFactors(
     val roleHotspots: Boolean = true
 )
 
-/** Направления для выпадающего списка «Должность». MVP анализирует только Kotlin-проекты. */
+/** Названия направлений в форме анализа и в сохранённых настройках. */
 object Roles {
-    val all: List<String> = listOf(
-        "Android-разработчик",
-        "Kotlin Backend-разработчик",
-        "Kotlin Multiplatform-разработчик"
-    )
-    val default: String = all.first()
+    const val FULL_STACK = "Full-stack-разработчик"
+    const val BACKEND = "Backend-разработчик"
+    const val FRONTEND = "Frontend-разработчик"
+    const val DESKTOP = "Разработчик десктопных приложений"
+    const val MOBILE = "Мобильный разработчик"
+    val all = listOf(FULL_STACK, BACKEND, FRONTEND, DESKTOP, MOBILE)
+    const val default = MOBILE
+
+    fun fromSavedTitle(title: String?): String = when {
+        title != null && title in all -> title
+        title == "Kotlin Backend-разработчик" -> BACKEND
+        else -> default
+    }
+
+    fun supportsKotlinServer(role: String): Boolean = role == BACKEND || role == MOBILE
 }
 
 /** Настройки анализа: экраны «Новый анализ» и «Настройки анализа». */
@@ -40,8 +49,11 @@ data class AnalysisSettings(
     val role: String = Roles.default,
     val level: Level = Level.MIDDLE,
     val analyzeReadme: Boolean = true,
-    val factors: AnalysisFactors = AnalysisFactors()
-)
+    val factors: AnalysisFactors = AnalysisFactors(),
+    val useKotlinServer: Boolean = false
+) {
+    val requestsKotlinServer: Boolean get() = useKotlinServer && Roles.supportsKotlinServer(role)
+}
 
 @Serializable
 data class RepositoryInfo(

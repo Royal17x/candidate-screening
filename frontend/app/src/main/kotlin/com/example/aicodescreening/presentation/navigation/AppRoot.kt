@@ -207,7 +207,9 @@ private fun rememberStartAnalysis(vm: AppViewModel): () -> Unit {
     }
 
     return {
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+        if (!vm.settings.requestsKotlinServer ||
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        ) {
             vm.startAnalysis()
         } else {
             requestPermission.launch(permission)
