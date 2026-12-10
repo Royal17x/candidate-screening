@@ -394,6 +394,9 @@ components:
               complexity: { type: string, enum: [LOW, MEDIUM] }
               evidence: { $ref: '#/components/schemas/Evidence' }
               relatedKeyPlaceIds: { type: array, items: { type: string } }
+              targetEvidence:
+                description: Файл и строки второго конца подтверждённой связи
+                $ref: '#/components/schemas/Evidence'
         questions:
           type: array
           items:

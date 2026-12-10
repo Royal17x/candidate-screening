@@ -54,7 +54,7 @@ internal fun inspectRepositoryRelationships(sources: List<IndexedSource>): Repos
                 ?: continue
             lines.forEachIndexed { index, line ->
                 val name = declaration.find(line)?.groupValues?.get(1) ?: return@forEachIndexed
-                add("$packageName.$name" to source.evidence(index))
+                add("$packageName.$name" to source.evidence(index, (index + 4).coerceAtMost(source.lines.lastIndex)))
             }
         }
     }.groupBy({ it.first }, { it.second })
@@ -104,7 +104,7 @@ internal fun inspectRepositoryRelationships(sources: List<IndexedSource>): Repos
                     "GRADLE-PROJECT",
                     "Зависимость $module → $targetModule",
                     build.evidence(index),
-                    target.evidence(targetLine),
+                    target.evidence(targetLine, (targetLine + 4).coerceAtMost(target.lines.lastIndex)),
                     "Модуль $module зависит от $targetModule (${target.entry.path}:${targetLine + 1}).",
                     "Почему зависимость направлена в эту сторону и где должна проходить граница между модулями?"
                 )

@@ -46,7 +46,8 @@ data class KeyPlace(
     val relevanceScore: Int,
     val complexity: String,
     val evidence: SourceEvidence,
-    val relatedKeyPlaceIds: List<String> = emptyList()
+    val relatedKeyPlaceIds: List<String> = emptyList(),
+    val targetEvidence: SourceEvidence? = null
 )
 
 @Serializable

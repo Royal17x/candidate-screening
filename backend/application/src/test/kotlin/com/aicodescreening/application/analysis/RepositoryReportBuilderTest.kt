@@ -6,6 +6,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class RepositoryReportBuilderTest {
@@ -38,6 +39,15 @@ class RepositoryReportBuilderTest {
         assertEquals(3, kotlin.evidence.fromLine)
         assertEquals(listOf("import core.Store as DataStore"), kotlin.evidence.lines)
         assertTrue("core/src/main/kotlin/core/Store.kt:3" in kotlin.text)
+        val places = report.keyPlaces.associateBy { it.id }
+        val gradleTarget = assertNotNull(places.getValue(gradle.keyPlaceId).targetEvidence)
+        assertEquals("core/build.gradle.kts", gradleTarget.path)
+        assertEquals(1, gradleTarget.fromLine)
+        assertEquals(listOf("plugins { kotlin(\"jvm\") }"), gradleTarget.lines)
+        val kotlinTarget = assertNotNull(places.getValue(kotlin.keyPlaceId).targetEvidence)
+        assertEquals("core/src/main/kotlin/core/Store.kt", kotlinTarget.path)
+        assertEquals(3, kotlinTarget.fromLine)
+        assertEquals(listOf("interface Store"), kotlinTarget.lines)
     }
 
     @Test

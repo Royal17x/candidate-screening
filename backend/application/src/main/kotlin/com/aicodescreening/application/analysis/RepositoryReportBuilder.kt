@@ -290,7 +290,8 @@ class RepositoryReportBuilder(
             ruleId = relationship.ruleId,
             relevanceScore = 80,
             complexity = "MEDIUM",
-            evidence = evidence
+            evidence = evidence,
+            targetEvidence = relationship.target
         )
     }
 
