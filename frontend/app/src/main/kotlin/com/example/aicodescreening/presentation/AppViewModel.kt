@@ -51,7 +51,9 @@ data class StartProblem(val message: String, val example: String? = null)
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
 
-    private val engine = createRepositoryAnalyzer()
+    private val server = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }
+        ?.let { ServerAnalysisEngine(BackendApi(it)) }
+    private val engine = createRepositoryAnalyzer(server)
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
@@ -71,6 +73,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var analysisStartedAt by mutableStateOf<TimeMark?>(null)
         private set
     var message by mutableStateOf<String?>(null)
+        private set
+    val hasServer: Boolean get() = server != null
+    var isCheckingGigaChat by mutableStateOf(false)
+        private set
+    var gigaChatStatus by mutableStateOf("Подключение ещё не проверено.")
         private set
 
     /** Заметки интервьюера к вопросам текущего отчёта (id вопроса → заметка). */
@@ -152,6 +159,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSettings() {
         prefs.settings = settings
         message = "Настройки сохранены — применятся к следующему анализу"
+    }
+
+    fun setGigaChatEnabled(enabled: Boolean) {
+        settings = settings.copy(useGigaChat = enabled)
+        prefs.useGigaChat = enabled
+    }
+
+    fun checkGigaChat() {
+        val server = server ?: return
+        if (isCheckingGigaChat) return
+        isCheckingGigaChat = true
+        viewModelScope.launch {
+            try {
+                gigaChatStatus = when (server.checkGigaChat().status) {
+                    "READY" -> "Подключено. Модель доступна."
+                    "NOT_CONFIGURED" -> "Ключ GigaChat ещё не задан на сервере."
+                    "AI_AUTH_FAILED" -> "Сервер GigaChat отклонил ключ или тип доступа."
+                    "AI_TLS_ERROR" -> "Серверу нужно настроить доверие к сертификатам GigaChat."
+                    "AI_MODEL_UNAVAILABLE" -> "Модель недоступна для этого ключа."
+                    "AI_RATE_LIMITED" -> "GigaChat ограничил запросы. Попробуйте позже."
+                    "AI_BUDGET_EXCEEDED" -> "Квота GigaChat исчерпана."
+                    "AI_TIMEOUT" -> "GigaChat не ответил вовремя."
+                    else -> "Не удалось подключиться к GigaChat."
+                }
+            } catch (error: BackendFailure) {
+                gigaChatStatus = error.message ?: "Не удалось связаться с сервером анализа."
+            } finally {
+                isCheckingGigaChat = false
+            }
+        }
     }
 
     /** «Запустить анализ»: проверяем ссылку и сразу открываем экран загрузки. */
@@ -323,9 +360,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
 }
 
-private fun createRepositoryAnalyzer(): RepositoryAnalyzer {
-    val server = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }
-        ?.let { ServerAnalysisEngine(BackendApi(it)) }
+private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?): RepositoryAnalyzer {
     val githubToken = BuildConfig.GITHUB_TOKEN.ifBlank { null }
     val modelKey = BuildConfig.LLM_API_KEY.ifBlank { null }
     val modelClient = if (modelKey == null) {

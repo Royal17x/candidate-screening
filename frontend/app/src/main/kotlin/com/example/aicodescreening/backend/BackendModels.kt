@@ -29,6 +29,9 @@ internal data class BackendAnalysisOptions(
 internal data class BackendAiConsent(val granted: Boolean = false, val noticeVersion: String = "1")
 
 @Serializable
+internal data class BackendGigaChatStatus(val status: String)
+
+@Serializable
 internal data class BackendAnalysisCreated(val analysisId: String, val createdAt: String)
 
 @Serializable

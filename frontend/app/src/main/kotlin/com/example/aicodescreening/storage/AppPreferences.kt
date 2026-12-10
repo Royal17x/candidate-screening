@@ -19,11 +19,16 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_REPO, "").orEmpty()
         set(value) = prefs.edit { putString(KEY_REPO, value) }
 
+    var useGigaChat: Boolean
+        get() = prefs.getBoolean("use_gigachat_v2", false)
+        set(value) = prefs.edit { putBoolean("use_gigachat_v2", value) }
+
     var settings: AnalysisSettings
         get() = AnalysisSettings(
             role = Roles.fromSavedTitle(prefs.getString("role", null)),
             level = Level.entries.firstOrNull { it.name == prefs.getString("level", null) } ?: Level.MIDDLE,
             analyzeReadme = prefs.getBoolean("readme", true),
+            useGigaChat = useGigaChat,
             factors = AnalysisFactors(
                 structure = prefs.getBoolean("f_structure", true),
                 technologies = prefs.getBoolean("f_tech", true),

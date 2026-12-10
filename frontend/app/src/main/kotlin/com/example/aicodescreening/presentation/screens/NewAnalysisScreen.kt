@@ -2,7 +2,6 @@ package com.example.aicodescreening.presentation.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +34,7 @@ import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.DrawableIcon
 import com.example.aicodescreening.presentation.components.IconTile
 import com.example.aicodescreening.presentation.components.LevelSelector
+import com.example.aicodescreening.presentation.components.OutlinedPillButton
 import com.example.aicodescreening.presentation.components.PrimaryButton
 import com.example.aicodescreening.presentation.components.RoleDropdown
 import com.example.aicodescreening.presentation.components.TitleWithCaption
@@ -56,7 +56,8 @@ fun NewAnalysisScreen(
     problem: StartProblem?,
     onBack: (() -> Unit)?,
     onHistory: () -> Unit,
-    onStart: () -> Unit
+    onStart: () -> Unit,
+    onSettings: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -148,12 +149,19 @@ fun NewAnalysisScreen(
                 }
             }
 
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 PrimaryButton(
                     text = "Запустить анализ",
                     icon = R.drawable.ic_star_circle,
                     onClick = onStart
                 )
+                if (onSettings != null) {
+                    OutlinedPillButton("Настройки анализа", onSettings, icon = R.drawable.ic_settings_2)
+                }
             }
         }
     }

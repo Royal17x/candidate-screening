@@ -25,6 +25,9 @@ internal class BackendApi(private val baseUrl: String) {
 
     suspend fun createSession(): BackendSession = request("POST", "/v1/sessions")
 
+    suspend fun checkGigaChat(session: BackendSession): BackendGigaChatStatus =
+        request("POST", "/v1/ai/gigachat/check", session, readTimeoutMillis = 25_000)
+
     suspend fun startAnalysis(
         session: BackendSession,
         key: UUID,
@@ -57,10 +60,11 @@ internal class BackendApi(private val baseUrl: String) {
         path: String,
         session: BackendSession? = null,
         body: String? = null,
-        idempotencyKey: UUID? = null
+        idempotencyKey: UUID? = null,
+        readTimeoutMillis: Int = 10_000
     ): Response = withContext(Dispatchers.IO) {
         try {
-            val response = exchange(method, path, session, body, idempotencyKey)
+            val response = exchange(method, path, session, body, idempotencyKey, readTimeoutMillis)
             json.decodeFromString<Response>(response)
         } catch (_: IOException) {
             throw BackendFailure(
@@ -77,14 +81,15 @@ internal class BackendApi(private val baseUrl: String) {
         path: String,
         session: BackendSession?,
         body: String?,
-        idempotencyKey: UUID?
+        idempotencyKey: UUID?,
+        readTimeoutMillis: Int
     ): String {
         val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 5_000
-            connection.readTimeout = 10_000
+            connection.readTimeout = readTimeoutMillis
             connection.setRequestProperty("Accept", "application/json")
             session?.let { connection.setRequestProperty("Authorization", "Bearer ${it.sessionToken}") }
             idempotencyKey?.let { connection.setRequestProperty("Idempotency-Key", it.toString()) }

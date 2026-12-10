@@ -10,6 +10,7 @@ sealed interface Screen {
     data object Questions : Screen
     data object Structure : Screen
     data object Settings : Screen
+    data object GigaChat : Screen
     data object Skills : Screen
     data class SkillDetail(val skillId: String) : Screen
     data object History : Screen
@@ -21,6 +22,6 @@ internal fun Screen.selectedTab(): Tab? = when (this) {
     Screen.Result, Screen.Skills, is Screen.SkillDetail -> Tab.Analysis
     Screen.Places, is Screen.Detail, Screen.Structure -> Tab.Places
     Screen.Questions -> Tab.Questions
-    Screen.Settings -> Tab.Settings
+    Screen.Settings, Screen.GigaChat -> Tab.Settings
     else -> null
 }

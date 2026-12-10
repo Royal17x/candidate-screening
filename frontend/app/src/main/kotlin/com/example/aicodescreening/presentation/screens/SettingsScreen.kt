@@ -29,6 +29,7 @@ import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.presentation.components.AppSwitch
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.LevelSelector
+import com.example.aicodescreening.presentation.components.OutlinedPillButton
 import com.example.aicodescreening.presentation.components.PrimaryButton
 import com.example.aicodescreening.presentation.components.RoleDropdown
 import com.example.aicodescreening.presentation.components.SectionHeading
@@ -47,7 +48,8 @@ fun SettingsScreen(
     settings: AnalysisSettings,
     onSettingsChange: (AnalysisSettings) -> Unit,
     onBack: (() -> Unit)?,
-    onSave: () -> Unit
+    onSave: () -> Unit,
+    onGigaChat: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -93,6 +95,11 @@ fun SettingsScreen(
                 SwitchRow("Анализировать README", "Учитывать описание и решения", settings.analyzeReadme) {
                     onSettingsChange(settings.copy(analyzeReadme = it))
                 }
+            }
+
+            onGigaChat?.let {
+                SectionHeading("Искусственный интеллект")
+                OutlinedPillButton("GigaChat", it, icon = R.drawable.ic_sparkles)
             }
 
             Column(
