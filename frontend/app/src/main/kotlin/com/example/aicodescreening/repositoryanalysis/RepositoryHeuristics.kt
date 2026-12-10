@@ -62,35 +62,6 @@ internal class RepositoryHeuristics(
             SourceLanguage.forPath(path)?.title ?: extension(path).uppercase()
     }
 
-    /** Выбирает из снимка файлы, для которых нужно посчитать сложность и найти ключевые участки. */
-    fun selectCandidates(entries: List<Entry>, limit: Int): List<Entry> {
-        return entries
-            .filter { !it.isDirectory && isCodeFile(it.path) && it.size in 1..200_000 }
-            .filterNot { isTestFile(it.path) }
-            .sortedByDescending { pathScore(it) }
-            .take(limit)
-    }
-
-    private fun pathScore(entry: Entry): Double {
-        val lower = entry.path.lowercase()
-        var score = 0.0
-        score += profile.pathHints.count { lower.contains(it) } * 1.5
-        for (topic in Topics.all) {
-            if (topic.pathHints.any { lower.contains(it) }) score += 2 * profile.topicWeight(topic.key)
-        }
-        // Средний размер файла интереснее крошечного или огромного.
-        val kb = entry.size / 1024.0
-        score += when {
-            kb < 1 -> 0.0
-            kb < 3 -> 1.0
-            kb < 25 -> 2.0
-            else -> 0.5
-        }
-        if (lower.contains("config") || lower.endsWith(".d.ts") || lower.contains("constants")) score -= 2
-        if (lower.count { it == '/' } > 6) score -= 1
-        return score
-    }
-
     data class ScoredFile(
         val metrics: FileMetrics,
         val topic: Topic,
@@ -128,7 +99,7 @@ internal class RepositoryHeuristics(
         return ScoredFile(metrics, topic, relevance, complexity, score)
     }
 
-    fun buildHotspots(scored: List<ScoredFile>, max: Int): List<Hotspot> {
+    fun buildHotspots(scored: List<ScoredFile>, sources: Map<String, String>, max: Int): List<Hotspot> {
         val usedTopics = HashMap<String, Int>()
         val ordered = scored.sortedByDescending { it.score }
         val picked = ArrayList<ScoredFile>()
@@ -140,7 +111,7 @@ internal class RepositoryHeuristics(
             picked += file
         }
         return picked.mapIndexed { index, file ->
-            val (start, code) = FileInspector.codeWindow(file.metrics, file.topic)
+            val (start, code) = FileInspector.codeWindow(sources.getValue(file.metrics.path), file.topic)
             val fileName = file.metrics.path.substringAfterLast('/')
             Hotspot(
                 id = "h${index + 1}",

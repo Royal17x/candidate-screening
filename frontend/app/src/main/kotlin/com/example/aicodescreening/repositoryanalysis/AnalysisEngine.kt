@@ -38,8 +38,7 @@ class AnalysisEngine(
     private val github: GitHubSource,
     private val insights: CodeAnalysisClient = HeuristicOnlyClient,
     private val now: () -> Instant = Instant::now,
-    private val limits: SnapshotLimits = SnapshotLimits(),
-    private val maxHotspotCandidates: Int = 60
+    private val limits: SnapshotLimits = SnapshotLimits()
 ) {
     suspend fun analyze(
         owner: String,
@@ -94,8 +93,7 @@ class AnalysisEngine(
 
         val rubric = Rubrics.forProject(heuristics.profile, languages, projectStack)
         val skills = SkillEvaluator.evaluate(rubric, sources)
-        val candidates = heuristics.selectCandidates(entries.filter { it.path in sources }, maxHotspotCandidates)
-        val inspected = inspectCandidates(candidates, sources, liveInsight(skills), progress)
+        val scored = inspectSources(sources, heuristics, liveInsight(skills), progress)
         val confirmedCount = skills.count { it.status == SkillStatus.CONFIRMED }
         progress.update {
             it.copy(progress = 84, filesProcessed = sources.size)
@@ -103,8 +101,7 @@ class AnalysisEngine(
                 .withStage(AnalysisStep.HOTSPOTS, StageState.ACTIVE)
         }
 
-        val scored = inspected.mapNotNull { heuristics.score(it) }
-        val localHotspots = heuristics.buildHotspots(scored, if (settings.factors.roleHotspots) 12 else 6)
+        val localHotspots = heuristics.buildHotspots(scored, sources, if (settings.factors.roleHotspots) 12 else 6)
         progress.update {
             it.copy(progress = 90)
                 .withStage(AnalysisStep.HOTSPOTS, StageState.DONE, "Найдено участков: ${localHotspots.size}")
@@ -151,10 +148,14 @@ class AnalysisEngine(
             hotspots = hotspots,
             questions = questions,
             estimatedInterviewMinutes = estimateMinutes(questions.size),
-            entries = limitEntries(entries, hotspots.map { it.path }.toSet()),
+            entries = limitEntries(entries, sources.keys),
             usedLanguageModel = enrichment != null,
             isPartial = snapshot.truncated,
-            warnings = if (snapshot.truncated) listOf("Часть файлов не удалось загрузить для анализа.") else emptyList()
+            warnings = if (snapshot.truncated) {
+                listOf("Часть файлов пропущена из-за ограничения размера или недоступна на GitHub.")
+            } else {
+                emptyList()
+            }
         )
         progress.update {
             it.copy(status = AnalysisStatus.COMPLETED, progress = 100, result = result)
@@ -185,9 +186,8 @@ class AnalysisEngine(
                 )
             ).withStage(AnalysisStep.SNAPSHOT, StageState.ACTIVE, "Скачиваем коммит $shortSha ветки $branch")
         }
-        val preferFileDownload = repository.sizeKb > limits.maxDownloadBytes / 1024
         val snapshot = github.call {
-            snapshot(owner, name, commitSha, limits, preferFileDownload, progress::onBytesDownloaded)
+            snapshot(owner, name, commitSha, limits, progress::onBytesDownloaded)
         }
         progress.update {
             it.copy(progress = 22)
@@ -208,26 +208,32 @@ class AnalysisEngine(
         texts.entries.firstOrNull { (path, _) -> '/' !in path && path.startsWith("readme", ignoreCase = true) }
             ?.value?.take(20_000)
 
-    private suspend fun inspectCandidates(
-        candidates: List<Entry>,
+    private suspend fun inspectSources(
         sources: Map<String, String>,
+        heuristics: RepositoryHeuristics,
         insight: String?,
         progress: Progress
-    ): List<FileMetrics> = candidates.mapIndexed { index, entry ->
-        currentCoroutineContext().ensureActive()
-        val metrics = FileInspector.inspect(entry.path, sources.getValue(entry.path))
-        val inspected = index + 1
-        if (inspected % 5 == 0 || inspected == candidates.size) {
-            val share = inspected.toDouble() / candidates.size
-            progress.update { current ->
-                current.copy(
-                    progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
-                    filesProcessed = (sources.size * share).roundToInt().coerceAtMost(sources.size),
-                    liveInsight = if (inspected >= maxOf(3, candidates.size / 3)) insight else current.liveInsight
-                )
+    ): List<RepositoryHeuristics.ScoredFile> {
+        val scored = mutableListOf<RepositoryHeuristics.ScoredFile>()
+        val updateEvery = maxOf(1, sources.size / 50)
+        for ((index, source) in sources.entries.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val metrics = FileInspector.inspect(source.key, source.value)
+            heuristics.score(metrics)?.let { scored += it }
+
+            val inspected = index + 1
+            if (inspected % updateEvery == 0 || inspected == sources.size) {
+                val share = inspected.toDouble() / sources.size
+                progress.update { current ->
+                    current.copy(
+                        progress = (30 + 50 * share).roundToInt().coerceIn(30, 80),
+                        filesProcessed = inspected,
+                        liveInsight = if (inspected >= maxOf(3, sources.size / 3)) insight else current.liveInsight
+                    )
+                }
             }
         }
-        metrics
+        return scored
     }
 
     private suspend fun tryEnrichment(request: InsightRequest): InsightResult? {
@@ -309,16 +315,14 @@ class AnalysisEngine(
     private fun estimateMinutes(questions: Int): Int =
         if (questions == 0) 0 else ((questions * 2.5 / 5.0).roundToInt() * 5).coerceAtLeast(5)
 
-    /** Дерево проекта ограничено 3000 записями; ключевые файлы и их папки остаются всегда. */
-    private fun limitEntries(entries: List<Entry>, keyPaths: Set<String>): List<Entry> {
+    /** Дерево включает все проанализированные исходники даже у проектов с большим числом ресурсов. */
+    private fun limitEntries(entries: List<Entry>, sourcePaths: Set<String>): List<Entry> {
         val visible = entries.filterNot { RepositoryHeuristics.isIgnored(it.path) }
-        if (visible.size <= 3000) return visible
-        val keyDirs = keyPaths.flatMap { path ->
-            val parts = path.split('/')
-            (1 until parts.size).map { parts.take(it).joinToString("/") }
-        }.toSet()
-        val (must, rest) = visible.partition { it.path in keyPaths || it.path in keyDirs }
-        return (must + rest.sortedBy { it.path.count { c -> c == '/' } }.take(3000 - must.size)).sortedBy { it.path }
+        val maxEntries = 10_000
+        if (visible.size <= maxEntries) return visible
+        val (sources, rest) = visible.partition { it.path in sourcePaths }
+        val remaining = (maxEntries - sources.size).coerceAtLeast(0)
+        return (sources + rest.sortedBy { it.path.count { c -> c == '/' } }.take(remaining)).sortedBy { it.path }
     }
 
     private class Progress(

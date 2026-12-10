@@ -11,46 +11,51 @@ import kotlinx.coroutines.ensureActive
 /** Извлекает дерево и разрешённые для анализа тексты, не записывая архив на диск. */
 internal object RepositoryArchive {
     private const val BINARY_CHECK_BYTES = 4000
+    private const val MAX_EXPANDED_BYTES = 256L * 1024 * 1024
 
     suspend fun read(archive: ZipInputStream, limits: SnapshotLimits): RepositorySnapshot {
         val entries = mutableListOf<Entry>()
         val texts = linkedMapOf<String, String>()
-        var sourceFiles = 0
         var textBytes = 0L
         var truncated = false
+        var expandedBytes = 0L
+        val chunk = ByteArray(16 * 1024)
 
         while (true) {
             currentCoroutineContext().ensureActive()
             val item = archive.nextEntry ?: break
             // GitHub добавляет корневой каталог с названием репозитория и SHA.
             val path = item.name.substringAfter('/', "").trimEnd('/')
-            if (path.isEmpty() || ".." in path.split('/')) continue
-
-            if (item.isDirectory) {
-                entries += Entry(path, isDirectory = true, size = 0)
-                continue
+            val validPath = path.isNotEmpty() && path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+            val kind = if (validPath && !item.isDirectory) fileKind(path) else FileKind.SKIP
+            val textLimit = minOf(limits.maxFileBytes.toLong(), limits.maxTextBytes - textBytes)
+            var buffer = if (kind == FileKind.SKIP) null else ByteArrayOutputStream()
+            var size = 0L
+            // Считаем распакованные байты и для файлов, которые не будут анализироваться.
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = archive.read(chunk)
+                if (count < 0) break
+                size += count
+                expandedBytes += count
+                if (expandedBytes > MAX_EXPANDED_BYTES) {
+                    throw GitHubException(GitHubFailure.TOO_LARGE, "Слишком большой объём распакованных данных.")
+                }
+                if (size > textLimit) buffer = null
+                buffer?.write(chunk, 0, count)
             }
 
-            val kind = fileKind(path)
-            val isSource = kind == FileKind.SOURCE
-            val sourceLimitReached = isSource && sourceFiles >= limits.maxSourceFiles
-            val bytes = if (kind == FileKind.SKIP || sourceLimitReached) {
-                null
-            } else {
-                readLimited(archive, limits.maxFileBytes)
-            }
-
-            val size = bytes?.size?.toLong() ?: item.size.coerceAtLeast(0)
-            entries += Entry(path, isDirectory = false, size = size)
-
-            if (bytes == null || textBytes + bytes.size > limits.maxTextBytes || looksBinary(bytes)) {
-                if (isSource) truncated = true
+            if (!validPath) continue
+            entries += Entry(path, isDirectory = item.isDirectory, size = size)
+            if (kind == FileKind.SKIP) continue
+            val bytes = buffer?.toByteArray()
+            if (bytes == null || looksBinary(bytes)) {
+                truncated = true
                 continue
             }
 
             texts[path] = bytes.toString(Charsets.UTF_8)
             textBytes += bytes.size
-            if (isSource) sourceFiles++
         }
 
         return RepositorySnapshot(entries, texts, truncated)
@@ -79,25 +84,5 @@ internal object RepositoryArchive {
             fileName.startsWith("readme") && '/' !in path -> FileKind.TEXT
             else -> FileKind.SKIP
         }
-    }
-
-    /** Если файл слишком большой, дочитывает запись архива без сохранения её содержимого. */
-    private fun readLimited(archive: ZipInputStream, maxBytes: Int): ByteArray? {
-        val buffer = ByteArrayOutputStream()
-        val chunk = ByteArray(16 * 1024)
-        var tooLarge = false
-
-        while (true) {
-            val bytesRead = archive.read(chunk)
-            if (bytesRead < 0) break
-            if (tooLarge) continue
-
-            if (buffer.size() + bytesRead > maxBytes) {
-                tooLarge = true
-            } else {
-                buffer.write(chunk, 0, bytesRead)
-            }
-        }
-        return if (tooLarge) null else buffer.toByteArray()
     }
 }

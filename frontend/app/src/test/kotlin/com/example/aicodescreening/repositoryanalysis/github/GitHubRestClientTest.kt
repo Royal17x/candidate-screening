@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -16,7 +17,14 @@ import org.junit.Test
 class GitHubRestClientTest {
     @Test
     fun smallZipIncludesPythonAndWebSourceAndTheirManifests() = runBlocking {
-        withGitHub { client, requests ->
+        val tree = """
+            {"tree":[
+              {"path":"src/Main.kt","type":"blob","mode":"100644","size":${kotlinSource.length}},
+              {"path":"src/app.py","type":"blob","mode":"100644","size":${pythonSource.length}},
+              {"path":"web/package.json","type":"blob","mode":"100644","size":${webManifest.length}}
+            ]}
+        """.trimIndent()
+        withGitHub(tree) { client, requests ->
             val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits()) {}
 
             assertEquals(
@@ -24,21 +32,21 @@ class GitHubRestClientTest {
                 snapshot.texts
             )
             assertFalse(snapshot.truncated)
-            assertEquals(listOf("/repos/owner/repo/zipball/abc123"), requests.map { it.url })
+            assertEquals(listOf(treeUrl, zipUrl), requests.map { it.url })
         }
     }
 
     @Test
     fun usesPinnedSourceFilesInsteadOfDownloadingLargeAssets() = runBlocking {
         withGitHub { client, requests ->
-            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits(), preferFileDownload = true) {}
+            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits()) {}
 
             assertEquals(mapOf("src/Main #.kt" to kotlinSource), snapshot.texts)
             assertEquals(90_000_000L, snapshot.entries.single { it.path == "assets/video.mp4" }.size)
             assertFalse(snapshot.truncated)
             assertEquals(
                 listOf(
-                    Request("/repos/owner/repo/git/trees/abc123?recursive=1", "Bearer test-token"),
+                    Request(treeUrl, "Bearer test-token"),
                     Request("/owner/repo/abc123/src/Main%20%23.kt", null)
                 ),
                 requests
@@ -48,15 +56,15 @@ class GitHubRestClientTest {
 
     @Test
     fun switchesToFileDownloadWhenZipExceedsBudget() = runBlocking {
-        withGitHub { client, requests ->
+        withGitHub(sampleTree(assetBytes = 0)) { client, requests ->
             val limits = SnapshotLimits(maxDownloadBytes = 20)
             val snapshot = client.snapshot("owner", "repo", "abc123", limits) {}
 
             assertEquals(mapOf("src/Main #.kt" to kotlinSource), snapshot.texts)
             assertEquals(
                 listOf(
-                    "/repos/owner/repo/zipball/abc123",
-                    "/repos/owner/repo/git/trees/abc123?recursive=1",
+                    treeUrl,
+                    zipUrl,
                     "/owner/repo/abc123/src/Main%20%23.kt"
                 ),
                 requests.map { it.url }
@@ -65,32 +73,65 @@ class GitHubRestClientTest {
     }
 
     @Test
-    fun marksSnapshotPartialWhenSourceExceedsTextBudget() = runBlocking {
-        withGitHub { client, requests ->
-            val limits = SnapshotLimits(maxTextBytes = 5)
-            val snapshot = client.snapshot("owner", "repo", "abc123", limits, preferFileDownload = true) {}
+    fun usesTreeWhenZipOmitsAnAnalyzableFile() = runBlocking {
+        withGitHub(sampleTree(assetBytes = 0)) { client, requests ->
+            val snapshot = client.snapshot("owner", "repo", "abc123", SnapshotLimits()) {}
 
-            assertTrue(snapshot.truncated)
-            assertTrue(snapshot.texts.isEmpty())
-            assertEquals(listOf("/repos/owner/repo/git/trees/abc123?recursive=1"), requests.map { it.url })
+            assertEquals(mapOf("src/Main #.kt" to kotlinSource), snapshot.texts)
+            assertFalse(snapshot.truncated)
+            assertEquals(listOf(treeUrl, zipUrl, "/owner/repo/abc123/src/Main%20%23.kt"), requests.map { it.url })
         }
     }
 
-    private suspend fun withGitHub(check: suspend (GitHubRestClient, List<Request>) -> Unit) {
+    @Test
+    fun marksSnapshotPartialWhenSourceExceedsTextBudget() = runBlocking {
+        withGitHub { client, requests ->
+            val limits = SnapshotLimits(maxTextBytes = 5)
+            val snapshot = client.snapshot("owner", "repo", "abc123", limits) {}
+
+            assertTrue(snapshot.truncated)
+            assertTrue(snapshot.texts.isEmpty())
+            assertEquals(listOf(treeUrl), requests.map { it.url })
+        }
+    }
+
+    @Test
+    fun bothSnapshotMethodsReadAll904KotlinFilesAndSupportingManifests() = runBlocking {
+        val sources = (1..903).associate { "src/Source$it.kt" to kotlinSource }.toMutableMap()
+        val generatedPath = "src/Generated.kt"
+        sources[generatedPath] = "// Generated Kotlin code\n".repeat(26_000)
+        val manifests = (1..110).associate { "project$it/package.json" to webManifest }
+        val files = sources + manifests
+        val treeBody = files.entries.joinToString(prefix = """{"tree":[""", postfix = "]}") { (path, text) ->
+            """{"path":"$path","type":"blob","mode":"100644","size":${text.length}}"""
+        }
+
+        val fromArchive = ZipInputStream(zipWith(files).inputStream()).use { archive ->
+            RepositoryArchive.read(archive, SnapshotLimits())
+        }
+        val fromTree = RepositoryTree.parse(treeBody).read(SnapshotLimits(), {}) { path, _ ->
+            files.getValue(path).toByteArray()
+        }
+
+        assertTrue(sources.getValue(generatedPath).length > 200_000)
+        for (snapshot in listOf(fromArchive, fromTree)) {
+            assertEquals(904, snapshot.texts.keys.count { it.endsWith(".kt") })
+            assertEquals(files, snapshot.texts)
+            assertFalse(snapshot.truncated)
+        }
+    }
+
+    private suspend fun withGitHub(
+        tree: String = sampleTree(assetBytes = 90_000_000),
+        check: suspend (GitHubRestClient, List<Request>) -> Unit
+    ) {
         val requests = CopyOnWriteArrayList<Request>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             requests += Request(exchange.requestURI.toString(), exchange.requestHeaders.getFirst("Authorization"))
             val body = when (exchange.requestURI.path) {
-                "/repos/owner/repo/zipball/abc123" -> sampleZip()
-                "/repos/owner/repo/git/trees/abc123" -> """
-                    {"truncated":false,"tree":[
-                      {"path":"src","type":"tree","mode":"040000"},
-                      {"path":"src/Main #.kt","type":"blob","mode":"100644","size":${kotlinSource.length}},
-                      {"path":"src/Link.kt","type":"blob","mode":"120000","size":10},
-                      {"path":"assets/video.mp4","type":"blob","mode":"100644","size":90000000}
-                    ]}
-                """.trimIndent().toByteArray()
+                zipUrl -> sampleZip()
+                treeUrl.substringBefore('?') -> tree.toByteArray()
                 "/owner/repo/abc123/src/Main #.kt" -> kotlinSource.toByteArray()
                 else -> null
             }
@@ -111,15 +152,27 @@ class GitHubRestClientTest {
         }
     }
 
-    private fun sampleZip(): ByteArray {
+    private fun sampleTree(assetBytes: Long): String = """
+        {"tree":[
+          {"path":"src","type":"tree","mode":"040000"},
+          {"path":"src/Main #.kt","type":"blob","mode":"100644","size":${kotlinSource.length}},
+          {"path":"src/Link.kt","type":"blob","mode":"120000","size":1},
+          {"path":"assets/video.mp4","type":"blob","mode":"100644","size":$assetBytes}
+        ]}
+    """.trimIndent()
+
+    private fun sampleZip(): ByteArray = zipWith(
+        mapOf(
+            "src/Main.kt" to kotlinSource,
+            "src/app.py" to pythonSource,
+            "web/package.json" to webManifest,
+            "web/node_modules/dependency/index.js" to "export const version = 1"
+        )
+    )
+
+    private fun zipWith(files: Map<String, String>): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
-            val files = mapOf(
-                "src/Main.kt" to kotlinSource,
-                "src/app.py" to pythonSource,
-                "web/package.json" to webManifest,
-                "web/node_modules/dependency/index.js" to "export const version = 1"
-            )
             for ((path, text) in files) {
                 zip.putNextEntry(ZipEntry("owner-repo-abc123/$path"))
                 zip.write(text.toByteArray())
@@ -134,4 +187,6 @@ class GitHubRestClientTest {
     private val kotlinSource = "fun main() = Unit"
     private val pythonSource = "print('hello')"
     private val webManifest = """{"dependencies":{"react":"19.0.0"}}"""
+    private val treeUrl = "/repos/owner/repo/git/trees/abc123?recursive=1"
+    private val zipUrl = "/repos/owner/repo/zipball/abc123"
 }

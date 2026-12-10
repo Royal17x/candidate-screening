@@ -1,7 +1,6 @@
 package com.example.aicodescreening.repositoryanalysis.github
 
 import com.example.aicodescreening.model.Entry
-import com.example.aicodescreening.repositoryanalysis.RepositoryHeuristics
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -13,62 +12,50 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /** Собирает снимок по дереву коммита, загружая только файлы, которые используются в анализе. */
-internal object RepositoryTree {
-    private const val MAX_SUPPORTING_FILES = 100
-    private const val PARALLEL_DOWNLOADS = 6
-    private val json = Json { ignoreUnknownKeys = true }
+internal class RepositoryTree private constructor(
+    private val items: List<TreeItem>,
+    private val truncated: Boolean
+) {
+    private val filesForAnalysis = items.filter { it.isRegularFile }
+        .groupBy { RepositoryArchive.fileKind(it.path) }
+        .let { files ->
+            files[RepositoryArchive.FileKind.SOURCE].orEmpty() + files[RepositoryArchive.FileKind.TEXT].orEmpty()
+        }
+    private val entries = items.map { item -> Entry(item.path, item.type == "tree", item.size?.coerceAtLeast(0) ?: 0) }
+
+    fun fitsArchiveBudget(maxDownloadBytes: Long): Boolean =
+        !truncated && items.filter { it.type == "blob" }.sumOf { it.size ?: maxDownloadBytes } <= maxDownloadBytes
+
+    fun completeSnapshotFrom(archive: RepositorySnapshot): RepositorySnapshot? {
+        if (truncated || archive.truncated) return null
+        val archiveSizes = archive.entries.associate { it.path to it.size }
+        val texts = linkedMapOf<String, String>()
+        for (item in filesForAnalysis) {
+            val text = archive.texts[item.path] ?: return null
+            if (archiveSizes[item.path] != item.size) return null
+            texts[item.path] = text
+        }
+        return RepositorySnapshot(entries, texts, truncated = false)
+    }
 
     suspend fun read(
-        body: String,
         limits: SnapshotLimits,
         onProgress: (Long) -> Unit,
         fetch: suspend (path: String, size: Int) -> ByteArray?
     ): RepositorySnapshot {
-        val tree = try {
-            json.decodeFromString<TreeResponse>(body)
-        } catch (error: SerializationException) {
-            throw GitHubException(GitHubFailure.UNAVAILABLE, "GitHub вернул некорректное дерево коммита", error)
-        }
-        val entries = mutableListOf<Entry>()
-        val sourceFiles = mutableListOf<TreeItem>()
-        val supportingFiles = mutableListOf<TreeItem>()
-        for (item in tree.items) {
-            currentCoroutineContext().ensureActive()
-            if (item.path.split('/').any { it.isEmpty() || it == "." || it == ".." }) continue
-
-            val isDirectory = item.type == "tree"
-            entries += Entry(item.path, isDirectory, item.size?.coerceAtLeast(0) ?: 0)
-            if (item.type != "blob" || (item.mode != "100644" && item.mode != "100755")) continue
-            when (RepositoryArchive.fileKind(item.path)) {
-                RepositoryArchive.FileKind.SOURCE -> sourceFiles += item
-                RepositoryArchive.FileKind.TEXT -> supportingFiles += item
-                RepositoryArchive.FileKind.SKIP -> Unit
-            }
-        }
-
-        var partial = tree.truncated
+        var partial = truncated
         var remainingTextBytes = limits.maxTextBytes
         val selected = mutableListOf<Pair<String, Int>>()
-        // Сначала резервируем место для исходников. Из конфигураций в приоритете README и корневые файлы сборки.
-        fun selectFiles(candidates: List<TreeItem>, maxFiles: Int) {
-            var fileCount = 0
-            for (item in candidates) {
-                val size = item.size
-                if (fileCount == maxFiles || size == null || size !in 0L..limits.maxFileBytes.toLong() ||
-                    size > remainingTextBytes
-                ) {
-                    partial = true
-                    continue
-                }
-                selected += item.path to size.toInt()
-                remainingTextBytes -= size
-                fileCount++
+        for (item in filesForAnalysis) {
+            currentCoroutineContext().ensureActive()
+            val size = item.size
+            if (size == null || size !in 0L..limits.maxFileBytes.toLong() || size > remainingTextBytes) {
+                partial = true
+                continue
             }
+            selected += item.path to size.toInt()
+            remainingTextBytes -= size
         }
-        val (tests, applicationFiles) = sourceFiles.partition { RepositoryHeuristics.isTestFile(it.path) }
-        val preferredTests = tests.take(limits.maxSourceFiles / 5)
-        selectFiles(preferredTests + applicationFiles + tests.drop(preferredTests.size), limits.maxSourceFiles)
-        selectFiles(supportingFiles.sortedBy { it.path.count { char -> char == '/' } }, MAX_SUPPORTING_FILES)
 
         val texts = linkedMapOf<String, String>()
         var downloaded = 0L
@@ -98,5 +85,22 @@ internal object RepositoryTree {
     )
 
     @Serializable
-    private data class TreeItem(val path: String, val type: String, val mode: String, val size: Long? = null)
+    private data class TreeItem(val path: String, val type: String, val mode: String, val size: Long? = null) {
+        val isRegularFile: Boolean get() = type == "blob" && (mode == "100644" || mode == "100755")
+    }
+
+    companion object {
+        private const val PARALLEL_DOWNLOADS = 6
+        private val json = Json { ignoreUnknownKeys = true }
+
+        fun parse(body: String): RepositoryTree {
+            val tree = try {
+                json.decodeFromString<TreeResponse>(body)
+            } catch (error: SerializationException) {
+                throw GitHubException(GitHubFailure.UNAVAILABLE, "GitHub вернул некорректное дерево коммита", error)
+            }
+            val items = tree.items.filter { item -> item.path.split('/').none { it.isEmpty() || it == "." || it == ".." } }
+            return RepositoryTree(items, tree.truncated)
+        }
+    }
 }

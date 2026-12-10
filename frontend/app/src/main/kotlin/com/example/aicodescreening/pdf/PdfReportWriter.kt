@@ -75,6 +75,9 @@ class PdfReportWriter {
         )
         val rubric = rubricVersion.takeIf { it.isNotBlank() }?.let { " · рубрика $it" }.orEmpty()
         writer.text("Роль: ${analysis.role} · уровень ${analysis.level.title}$rubric", smallPaint)
+        if (analysis.filesProcessed > 0) {
+            writer.text("Проверено файлов с кодом: ${analysis.filesProcessed}", smallPaint)
+        }
         writer.text(repo.url, linkPaint, after = 10f)
         writer.text(
             "Отчёт — подсказка для интервьюера, а не решение о кандидате. Все строки кода взяты из указанного коммита.",

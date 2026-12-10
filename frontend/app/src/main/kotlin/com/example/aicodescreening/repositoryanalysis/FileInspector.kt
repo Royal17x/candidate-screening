@@ -5,7 +5,6 @@ import com.example.aicodescreening.model.CodeLine
 /** Метрики одного файла с кодом. */
 internal data class FileMetrics(
     val path: String,
-    val lines: List<String>,
     val codeLines: Int,
     val commentLines: Int,
     val maxNesting: Int,
@@ -95,7 +94,6 @@ internal object FileInspector {
 
         return FileMetrics(
             path = path,
-            lines = lines,
             codeLines = code,
             commentLines = comments,
             maxNesting = maxDepth,
@@ -120,8 +118,8 @@ internal object FileInspector {
     }
 
     /** Находит фрагмент файла, где больше всего строк по выбранной теме. */
-    fun codeWindow(metrics: FileMetrics, topic: Topic, size: Int = 15): Pair<Int, List<CodeLine>> {
-        val lines = metrics.lines
+    fun codeWindow(content: String, topic: Topic, size: Int = 15): Pair<Int, List<CodeLine>> {
+        val lines = sourceLines(content)
         if (lines.isEmpty()) return 1 to emptyList()
         val matches = BooleanArray(lines.size) { topic.keywords.containsMatchIn(lines[it]) }
         val windowSize = minOf(size, lines.size)

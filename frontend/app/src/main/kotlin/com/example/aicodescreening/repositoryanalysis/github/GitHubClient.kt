@@ -57,10 +57,9 @@ data class RepositorySnapshot(
 
 /** Ограничения снимка для анализа на устройстве. */
 data class SnapshotLimits(
-    val maxSourceFiles: Int = 500,
     val maxTextBytes: Long = 20L * 1024 * 1024,
     val maxDownloadBytes: Long = 60L * 1024 * 1024,
-    val maxFileBytes: Int = 200_000
+    val maxFileBytes: Int = 1024 * 1024
 )
 
 /** Доступ к публичным репозиториям GitHub. Реализация подменяется в тестах. */
@@ -76,7 +75,6 @@ interface GitHubSource {
         name: String,
         sha: String,
         limits: SnapshotLimits,
-        preferFileDownload: Boolean = false,
         onProgress: (downloadedBytes: Long) -> Unit
     ): RepositorySnapshot
 }
@@ -123,25 +121,20 @@ class GitHubRestClient(
         name: String,
         sha: String,
         limits: SnapshotLimits,
-        preferFileDownload: Boolean,
         onProgress: (Long) -> Unit
     ): RepositorySnapshot {
-        if (!preferFileDownload) {
-            try {
-                return request("/repos/$owner/$name/zipball/$sha", readTimeoutMs = 120_000) { stream ->
-                    val monitoredStream = CountingStream(stream, limits.maxDownloadBytes, onProgress)
-                    ZipInputStream(monitoredStream).use { archive -> RepositoryArchive.read(archive, limits) }
-                }
-            } catch (error: GitHubException) {
-                if (error.failure != GitHubFailure.TOO_LARGE) throw error
-            }
-        }
-
-        val tree = request("/repos/$owner/$name/git/trees/$sha?recursive=1") { stream ->
+        val repositoryPath = "/repos/$owner/$name"
+        val body = request("$repositoryPath/git/trees/$sha?recursive=1") { stream ->
             stream.readAtMost(16 * 1024 * 1024)?.toString(Charsets.UTF_8)
                 ?: throw GitHubException(GitHubFailure.TOO_LARGE, "Дерево репозитория превышает предел для анализа.")
         }
-        return RepositoryTree.read(tree, limits, onProgress) { path, size ->
+        val tree = RepositoryTree.parse(body)
+        // Размер репозитория учитывает историю. У текущего снимка может быть компактный архив.
+        if (tree.fitsArchiveBudget(limits.maxDownloadBytes)) {
+            val archive = downloadArchive("$repositoryPath/zipball/$sha", limits, onProgress)
+            if (archive != null) tree.completeSnapshotFrom(archive)?.let { return it }
+        }
+        return tree.read(limits, onProgress) { path, size ->
             val encodedPath = path.split('/').joinToString("/") { encode(it) }
             try {
                 request("/${encode(owner)}/${encode(name)}/${encode(sha)}/$encodedPath", raw = true) { stream ->
@@ -153,6 +146,20 @@ class GitHubRestClient(
                 null
             }
         }
+    }
+
+    private suspend fun downloadArchive(
+        path: String,
+        limits: SnapshotLimits,
+        onProgress: (Long) -> Unit
+    ): RepositorySnapshot? = try {
+        request(path, readTimeoutMs = 120_000) { stream ->
+            val monitoredStream = CountingStream(stream, limits.maxDownloadBytes, onProgress)
+            ZipInputStream(monitoredStream).use { archive -> RepositoryArchive.read(archive, limits) }
+        }
+    } catch (error: GitHubException) {
+        if (error.failure != GitHubFailure.TOO_LARGE) throw error
+        null
     }
 
     private suspend fun requestJson(path: String): JSONObject {

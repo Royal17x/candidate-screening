@@ -127,6 +127,13 @@ fun ResultScreen(
                         MetadataChip("Готово", SuccessContainer, OnSuccessContainer)
                     }
                 }
+                if (analysis.filesProcessed > 0) {
+                    Text(
+                        "Проверено файлов с кодом: ${analysis.filesProcessed}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnSurfaceVariant
+                    )
+                }
                 if (result.technologies.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         result.technologies.forEach { tech ->

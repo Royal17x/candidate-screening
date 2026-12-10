@@ -17,6 +17,7 @@ import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -109,6 +110,27 @@ class AnalysisEngineTest {
     fun repositoryWithoutSupportedSourceFilesIsRejected() = runTest {
         val files = mapOf("README.md" to "# Документация проекта\n", "logo.svg" to "<svg/>")
         expectFailure(AnalysisFailure.Code.NO_SUPPORTED_CODE, FakeGitHub(files, sha))
+    }
+
+    @Test
+    fun hotspotSearchInspectsAll904KotlinFilesIncludingTheLastSource() = runTest {
+        val files = (1..903).associate { "src/Source$it.kt" to "val number$it = $it" }
+        val lastSource = "src/Service.kt"
+        val input = files + mapOf(
+            "build.gradle.kts" to """plugins { id("org.jetbrains.kotlinx.rpc.plugin") }""",
+            lastSource to "import kotlinx.rpc.annotations.Rpc\n@Rpc\ninterface ReportService"
+        )
+        val inspected = mutableListOf<Int>()
+        val result = AnalysisEngine(FakeGitHub(input, sha)).analyze(
+            "example", "large-rpc", settings.copy(role = Roles.BACKEND)
+        ) { update -> inspected += update.filesProcessed }
+
+        assertEquals(904, result.filesTotal)
+        assertEquals(904, result.filesProcessed)
+        assertTrue(inspected.zipWithNext().all { (before, after) -> before <= after })
+        val report = requireNotNull(result.result)
+        assertTrue(report.hotspots.any { it.path == lastSource })
+        assertFalse(report.isPartial)
     }
 
     @Test
@@ -217,7 +239,6 @@ class AnalysisEngineTest {
             name: String,
             sha: String,
             limits: SnapshotLimits,
-            preferFileDownload: Boolean,
             onProgress: (Long) -> Unit
         ): RepositorySnapshot {
             snapshotFailure?.let { throw GitHubException(it, "fake") }
