@@ -23,9 +23,6 @@ data class InsightRequest(
 
 data class InsightResult(
     val summary: String?,
-    val levelFit: String?,
-    val strengths: List<String>,
-    val weaknesses: List<String>,
     val questions: List<Question>,
     val whyImportant: Map<String, String>
 )
@@ -117,9 +114,6 @@ class AnthropicAnalysisClient(
         val explanations = json.optJSONObject("whyImportant")
         return InsightResult(
             summary = json.optString("summary").takeIf { it.isNotBlank() },
-            levelFit = json.optString("levelFit").takeIf { it.isNotBlank() },
-            strengths = json.readNonBlankStrings("strengths"),
-            weaknesses = json.readNonBlankStrings("weaknesses"),
             questions = readQuestions(json.optJSONArray("questions"), hotspotFiles),
             whyImportant = explanations?.keys()?.asSequence()
                 ?.associateWith { id -> explanations.optString(id) }.orEmpty()
@@ -136,24 +130,18 @@ class AnthropicAnalysisClient(
             val text = item.optString("text")
             if (text.isBlank()) continue
 
-            val hotspotId = item.optString("hotspotId").takeIf { id -> id in hotspotFiles }
-            val fileName = if (hotspotId == null) item.optString("file") else hotspotFiles.getValue(hotspotId)
+            val hotspotId = item.optString("hotspotId").takeIf { id -> id in hotspotFiles } ?: continue
             val number = questions.size + 1
             questions += Question(
                 id = "q$number",
                 number = number,
                 text = text,
                 category = item.optString("category").ifBlank { "Архитектура" },
-                file = fileName,
+                file = hotspotFiles.getValue(hotspotId),
                 hotspotId = hotspotId
             )
         }
         return questions
-    }
-
-    private fun JSONObject.readNonBlankStrings(key: String): List<String> {
-        val values = optJSONArray(key) ?: return emptyList()
-        return (0 until values.length()).map { index -> values.optString(index) }.filter { it.isNotBlank() }
     }
 
     private fun prompt(request: InsightRequest): String = buildString {
@@ -171,8 +159,6 @@ class AnthropicAnalysisClient(
         appendLine()
         append(
             "Ответь строго JSON: {\"summary\": \"2–3 предложения\", " +
-                "\"levelFit\": \"Соответствие уровню ${request.level.title}: высокое | частичное | низкое\", " +
-                "\"strengths\": [\"...\"], \"weaknesses\": [\"...\"], " +
                 "\"questions\": [{\"text\": \"...\", \"category\": \"...\", \"hotspotId\": \"h1\"}], " +
                 "\"whyImportant\": {\"h1\": \"...\"}}"
         )
@@ -183,7 +169,12 @@ class AnthropicAnalysisClient(
         const val SYSTEM_PROMPT =
             "Ты помогаешь техническому интервьюеру подготовиться к собеседованию по реальному коду кандидата. " +
                 "Пиши по-русски, кратко и конкретно, ссылаясь на файлы и функции из присланного кода. " +
-                "Сформулируй 8–18 вопросов. Не делай вывод о том, написан ли код нейросетью, " +
+                "Сформулируй до 12 вопросов с ID выбранных фрагментов. " +
+                "Проси объяснить решение или сравнить варианты с учётом ограничений. " +
+                "Предлагай разобрать конкретный сбой, граничное условие и способ проверить ожидаемое поведение. " +
+                "Для Junior спрашивай о трассировке, для Middle о поведении на границах, для Senior о компромиссах и рисках. " +
+                "Описывай наблюдаемое поведение кода и не выставляй оценку уровня. " +
+                "Не делай вывод о том, написан ли код нейросетью, " +
                 "и не принимай решение о найме — это делает человек."
     }
 }

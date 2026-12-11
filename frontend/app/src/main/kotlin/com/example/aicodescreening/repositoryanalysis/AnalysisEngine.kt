@@ -6,6 +6,7 @@ import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
 import com.example.aicodescreening.model.Complexity
 import com.example.aicodescreening.model.Entry
+import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Metrics
 import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.SkillAssessment
@@ -19,6 +20,7 @@ import com.example.aicodescreening.repositoryanalysis.github.RepositorySnapshot
 import com.example.aicodescreening.repositoryanalysis.github.SnapshotLimits
 import com.example.aicodescreening.repositoryanalysis.github.isRootReadme
 import com.example.aicodescreening.repositoryanalysis.github.readmeExcerpt
+import com.example.aicodescreening.repositoryanalysis.skills.CodeQualityRubric
 import com.example.aicodescreening.repositoryanalysis.skills.Rubric
 import com.example.aicodescreening.repositoryanalysis.skills.Rubrics
 import com.example.aicodescreening.repositoryanalysis.skills.SkillEvaluator
@@ -119,7 +121,7 @@ class AnalysisEngine(
                 .withStage(AnalysisStep.QUESTIONS, StageState.ACTIVE)
         }
 
-        val overview = heuristics.overview(entries, localHotspots)
+        val overview = heuristics.overview(skills, localHotspots)
         val enrichmentRequest = InsightRequest(
             repository = "$owner/$name",
             role = settings.role,
@@ -136,15 +138,15 @@ class AnalysisEngine(
         // Вопросы по навыкам всегда остаются, поскольку привязаны к рубрике и коду.
         val hotspotQuestions = enrichment?.questions?.takeIf { it.isNotEmpty() }
             ?: heuristics.buildQuestions(localHotspots)
-        val questions = renumber(skillQuestions(skills, rubric) + hotspotQuestions)
+        val questions = renumber(skillQuestions(skills, rubric, settings.level) + hotspotQuestions)
 
         val result = AnalysisResult(
             rubricVersion = rubric.version,
             skills = skills,
             summary = enrichment?.summary ?: overview.summary,
-            levelFit = enrichment?.levelFit ?: overview.levelFit,
-            strengths = enrichment?.strengths?.takeIf { it.isNotEmpty() } ?: overview.strengths,
-            weaknesses = enrichment?.weaknesses?.takeIf { it.isNotEmpty() } ?: overview.weaknesses,
+            levelFit = overview.levelFit,
+            strengths = overview.strengths,
+            weaknesses = overview.weaknesses,
             signals = overview.signals,
             technologies = technologies,
             metrics = Metrics(
@@ -269,10 +271,11 @@ class AnalysisEngine(
      * По одному вопросу на навык: для подтверждённых и спорных — по найденному коду,
      * для «Недостаточно данных» — общий вопрос рубрики, чтобы проверить навык устно.
      */
-    private fun skillQuestions(skills: List<SkillAssessment>, rubric: Rubric): List<Question> =
+    private fun skillQuestions(skills: List<SkillAssessment>, rubric: Rubric, level: Level): List<Question> =
         skills.mapNotNull { skill ->
             val evidence = skill.evidence.firstOrNull()
-            val text = evidence?.question ?: SkillEvaluator.fallbackQuestion(rubric, skill.id) ?: return@mapNotNull null
+            val text = CodeQualityRubric.interviewQuestion(skill.id, level, evidence)
+                ?: evidence?.question ?: SkillEvaluator.fallbackQuestion(rubric, skill.id) ?: return@mapNotNull null
             Question(
                 id = "skill-${skill.id}",
                 number = 0,

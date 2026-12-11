@@ -44,13 +44,13 @@ class AnalysisEngineTest {
         assertTrue(result.repository.fileUrl("a.kt", 1, 2).contains("/blob/$sha/a.kt#L1-L2"))
 
         val report = requireNotNull(result.result)
-        assertEquals("android-1.0", report.rubricVersion)
+        assertEquals("android-1.0+quality-1.0", report.rubricVersion)
         assertTrue(report.technologies.toString(), "Android" in report.technologies)
         assertTrue(report.technologies.toString(), "Jetpack Compose" in report.technologies)
 
         val skills = report.skills.associateBy { it.id }
         assertEquals(SkillStatus.CONFIRMED, skills.getValue("coroutines").status)
-        assertEquals(SkillStatus.CONFIRMED, skills.getValue("testing").status)
+        assertEquals(SkillStatus.DISCUSS, skills.getValue("testing").status)
         val storage = skills.getValue("storage")
         assertEquals(SkillStatus.INSUFFICIENT, storage.status)
         assertTrue("причина указана", storage.reason.contains("не нулевая оценка"))
@@ -131,6 +131,69 @@ class AnalysisEngineTest {
     }
 
     @Test
+    fun moreFilesAndEmptyTestsDoNotIncreaseLevelFit() = runTest {
+        val source = mapOf("src/Main.kt" to "fun main() = Unit")
+        val filler = (1..45).associate { "src/utility/Helper$it.kt" to "fun helper$it() = Unit" }
+        val padded = source + filler + mapOf(
+            "tests/PlaceholderTest.kt" to "@Test fun placeholder() { assertTrue(true) }",
+            "domain/Errors.kt" to "fun ignore() { try { work() } catch (error: Exception) {} }",
+            "ui/Comments.kt" to "// interface InvoiceRepository\nfun render() = Unit",
+            "data/Storage.kt" to "val data = emptyList<String>()",
+            ".github/workflows/ci.yml" to "name: Build"
+        )
+
+        val smallReport = analyze(source, Roles.BACKEND)
+        val largeReport = analyze(padded, Roles.BACKEND)
+        assertTrue(largeReport.metrics.files > smallReport.metrics.files)
+        assertEquals("Соответствие уровню Middle: недостаточно данных", largeReport.levelFit)
+        assertEquals(smallReport.levelFit, largeReport.levelFit)
+        assertEquals(smallReport.signals, largeReport.signals)
+        assertTrue(largeReport.questions.take(3).all { it.file.isEmpty() })
+        assertTrue(largeReport.questions.take(3).all { it.text.startsWith("Выберите в проекте") })
+    }
+
+    @Test
+    fun checksArchitectureErrorHandlingAndFailureTestsFromCode() = runTest {
+        val code = mapOf(
+            "src/Orders.kt" to """
+                interface OrderRepository { fun load(): Result<Order> }
+                class LoadOrder(private val repository: OrderRepository) {
+                    fun run(): Result<Order> = repository.load().onFailure { logger.error("Load failed", it) }
+                }
+            """.trimIndent(),
+            "tests/OrdersTest.kt" to """
+                @Test fun loadsOrder() { assertEquals(expectedOrder, useCase.run().getOrThrow()) }
+            """.trimIndent()
+        )
+
+        val junior = analyze(code, Roles.FULL_STACK, Level.JUNIOR)
+        val middle = analyze(code, Roles.FULL_STACK, Level.MIDDLE)
+        val senior = analyze(code, Roles.FULL_STACK, Level.SENIOR)
+        assertEquals("Соответствие уровню Junior: высокое", junior.levelFit)
+        assertEquals("Соответствие уровню Middle: высокое", middle.levelFit)
+        assertEquals("Соответствие уровню Senior: частичное", senior.levelFit)
+        assertEquals(SkillStatus.DISCUSS, senior.skills.single { it.id == "testing" }.status)
+        assertEquals(
+            listOf("skill-architecture", "skill-errors", "skill-testing"),
+            middle.questions.take(3).map { it.id }
+        )
+        val juniorArchitecture = junior.questions.first().text
+        val seniorArchitecture = senior.questions.first().text
+        assertTrue(juniorArchitecture.startsWith("src/Orders.kt, строки "))
+        assertTrue(juniorArchitecture.contains("Проведите один запрос"))
+        assertTrue(seniorArchitecture.contains("Что выиграет и потеряет команда"))
+        assertTrue(middle.questions[1].text.contains("повтор безопасен"))
+        assertTrue(middle.questions[2].text.startsWith("tests/OrdersTest.kt, строки "))
+
+        val withFailureTest = code + ("tests/FailureTest.kt" to
+            "@Test fun rejectsUnavailableOrder() { assertFailsWith<IOException> { useCase.run().getOrThrow() } }")
+        val complete = analyze(withFailureTest, Roles.FULL_STACK, Level.SENIOR)
+        assertEquals("Соответствие уровню Senior: высокое", complete.levelFit)
+        val evidence = complete.skills.single { it.id == "testing" }.evidence
+        assertEquals(setOf("tests/OrdersTest.kt", "tests/FailureTest.kt"), evidence.map { it.path }.toSet())
+    }
+
+    @Test
     fun hotspotSearchInspectsAll904KotlinFilesIncludingTheLastSource() = runTest {
         val files = (1..903).associate { "src/Source$it.kt" to "val number$it = $it" }
         val lastSource = "src/Service.kt"
@@ -207,7 +270,7 @@ class AnalysisEngineTest {
             """.trimIndent()
         )
         val report = analyze(files, Roles.FULL_STACK)
-        assertEquals("full-stack-1.0", report.rubricVersion)
+        assertEquals("full-stack-1.0+quality-1.0", report.rubricVersion)
         assertTrue(report.technologies.containsAll(listOf("TypeScript", "Python", "React", "FastAPI")))
         assertTrue("Kotlin" !in report.technologies)
         assertTrue(report.skills.single { it.id == "web_ui" }.evidence.all { it.path.endsWith(".tsx") })
@@ -230,7 +293,7 @@ class AnalysisEngineTest {
             """.trimIndent()
         )
         val report = analyze(files, Roles.BACKEND)
-        assertEquals("backend-rpc-1.0", report.rubricVersion)
+        assertEquals("backend-rpc-1.0+quality-1.0", report.rubricVersion)
         assertTrue(report.technologies.containsAll(listOf("Kotlin", "Kotlin Multiplatform", "kotlinx.rpc")))
         assertEquals(SkillStatus.CONFIRMED, report.skills.single { it.id == "rpc" }.status)
         assertTrue(report.questions.any { it.id == "skill-rpc" })
@@ -243,7 +306,7 @@ class AnalysisEngineTest {
             mapOf("MainView.swift" to "import SwiftUI\nstruct MainView: View {\n @State var ready = false\n}"),
             Roles.MOBILE
         )
-        assertEquals("mobile-1.0", ios.rubricVersion)
+        assertEquals("mobile-1.0+quality-1.0", ios.rubricVersion)
         assertEquals(SkillStatus.CONFIRMED, ios.skills.single { it.id == "mobile_ui" }.status)
         assertTrue("Swift" in ios.technologies)
 
@@ -251,14 +314,15 @@ class AnalysisEngineTest {
             mapOf("MainWindow.cs" to "class MainWindow {\n public ICommand OpenFileCommand { get; set; }\n}"),
             Roles.DESKTOP
         )
-        assertEquals("desktop-1.0", desktop.rubricVersion)
+        assertEquals("desktop-1.0+quality-1.0", desktop.rubricVersion)
         assertEquals(SkillStatus.CONFIRMED, desktop.skills.single { it.id == "desktop_ui" }.status)
         assertTrue("C#" in desktop.technologies)
     }
 
-    private suspend fun analyze(files: Map<String, String>, role: String) = requireNotNull(
-        AnalysisEngine(FakeGitHub(files, sha)).analyze("example", "demo", settings.copy(role = role)) {}.result
-    )
+    private suspend fun analyze(files: Map<String, String>, role: String, level: Level = settings.level) =
+        requireNotNull(
+            AnalysisEngine(FakeGitHub(files, sha)).analyze("example", "demo", settings.copy(role = role, level = level)) {}.result
+        )
 
     private suspend fun expectFailure(code: AnalysisFailure.Code, github: GitHubSource) {
         try {

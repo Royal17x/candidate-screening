@@ -2,13 +2,15 @@ package com.example.aicodescreening.repositoryanalysis
 
 import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.Complexity
-import com.example.aicodescreening.model.Entry
 import com.example.aicodescreening.model.Hotspot
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.SourceLanguage
 import com.example.aicodescreening.model.Signal
+import com.example.aicodescreening.model.SkillAssessment
+import com.example.aicodescreening.model.SkillStatus
 import com.example.aicodescreening.model.Tone
+import com.example.aicodescreening.repositoryanalysis.skills.CodeQualityRubric
 import kotlin.math.roundToInt
 
 /** Эвристический анализ репозитория без внешних сервисов. */
@@ -24,12 +26,6 @@ internal class RepositoryHeuristics(
             "node_modules", "dist", "build", "out", "target", "vendor", ".next", ".nuxt", ".gradle",
             ".idea", "coverage", "__pycache__", ".venv", "venv", "pods", "generated", "third_party"
         )
-        private val layerNames = setOf(
-            "domain", "data", "ui", "presentation", "features", "feature", "core", "shared", "services",
-            "service", "controllers", "repositories", "repository", "usecases", "infrastructure",
-            "application", "components", "hooks", "store", "api", "modules", "lib", "utils", "di"
-        )
-
         fun extension(path: String): String {
             val name = path.substringAfterLast('/')
             if (name.equals("dockerfile", ignoreCase = true)) return "dockerfile"
@@ -72,6 +68,7 @@ internal class RepositoryHeuristics(
 
     fun score(metrics: FileMetrics): ScoredFile? {
         val ranked = metrics.topicHits.entries
+            .filter { (key, _) -> factors.structure || key != "architecture" }
             .mapNotNull { (key, hits) -> Topics.byKey(key)?.let { it to hits * profile.topicWeight(key) } }
             .sortedByDescending { it.second }
         val (topic, weightedHits) = ranked.firstOrNull() ?: return null
@@ -190,93 +187,37 @@ internal class RepositoryHeuristics(
         val signals: List<Signal>
     )
 
-    fun overview(
-        entries: List<Entry>,
-        hotspots: List<Hotspot>
-    ): Overview {
-        val files = entries.filter { !it.isDirectory }
-        val codeFiles = files.filter { isCodeFile(it.path) }
-        val testFiles = codeFiles.filter { isTestFile(it.path) }
-        val testRatio = if (codeFiles.isEmpty()) 0.0 else testFiles.size.toDouble() / codeFiles.size
-        val directories = entries.filter { it.isDirectory }.map { it.path.substringAfterLast('/').lowercase() }.toSet()
-        val layers = directories.count { it in layerNames }
-        val hasCi = files.any { it.path.startsWith(".github/workflows/") || it.path.endsWith(".gitlab-ci.yml") }
-        val hasDocker = files.any { extension(it.path) == "dockerfile" || it.path.contains("docker-compose") }
-
-        val strengths = ArrayList<String>()
-        val weaknesses = ArrayList<String>()
-        val signals = ArrayList<Signal>()
-
-        val architectureStrong = layers >= 3
-        if (factors.structure) {
-            if (architectureStrong) {
-                strengths += "модульная структура с понятными слоями"
-                signals += Signal("Архитектура: сильная", Tone.POSITIVE)
-            } else if (layers >= 1) {
-                signals += Signal("Архитектура: базовая", Tone.NEUTRAL)
-            } else {
-                weaknesses += "нет явного разделения на слои"
-                signals += Signal("Архитектура: слабая", Tone.WARNING)
-            }
+    fun overview(skills: List<SkillAssessment>, hotspots: List<Hotspot>): Overview {
+        val qualitySkills = CodeQualityRubric.skills.map { rule -> skills.first { it.id == rule.id } }
+        val confirmed = qualitySkills.count { it.status == SkillStatus.CONFIRMED }
+        val found = qualitySkills.count { it.status != SkillStatus.INSUFFICIENT }
+        val requiredConfirmed = when (level) {
+            Level.JUNIOR -> 0
+            Level.MIDDLE -> 2
+            Level.SENIOR -> 3
         }
-
-        when {
-            testFiles.isEmpty() -> {
-                weaknesses += "нет автотестов"
-                signals += Signal("Тесты: нет", Tone.WARNING)
-            }
-            testRatio < 0.15 -> {
-                signals += Signal("Тестовых файлов: мало", Tone.WARNING)
-            }
-            else -> {
-                strengths += "заметная доля автотестов"
-                signals += Signal("Тесты: хорошо", Tone.POSITIVE)
-            }
-        }
-        if (hasCi) strengths += "настроен CI" else if (level != Level.JUNIOR) weaknesses += "нет CI"
-        if (hasDocker) strengths += "есть контейнеризация"
-
-        // Оценка зрелости проекта относительно ожиданий уровня.
-        var maturity = 0
-        if (architectureStrong) maturity += 2 else if (layers >= 1) maturity += 1
-        if (testFiles.isNotEmpty()) maturity += 1
-        if (testRatio >= 0.15) maturity += 1
-        if (hasCi) maturity += 1
-        if (hotspots.count { it.complexity == Complexity.HIGH } >= 2) maturity += 1
-        if (codeFiles.size >= 40) maturity += 1
-        val expected = when (level) {
-            Level.JUNIOR -> 3
-            Level.MIDDLE -> 5
-            Level.SENIOR -> 7
-        }
-        val fit = when {
-            maturity >= expected -> "высокое"
-            maturity >= expected - 2 -> "частичное"
-            else -> "низкое"
+        val (fit, fitTone) = when {
+            found == 0 -> "недостаточно данных" to Tone.NEUTRAL
+            found == qualitySkills.size && confirmed >= requiredConfirmed -> "высокое" to Tone.POSITIVE
+            else -> "частичное" to Tone.NEUTRAL
         }
         val levelFit = "Соответствие уровню ${level.title}: $fit"
-        signals.add(
-            0,
-            Signal(
-                "${level.title}: $fit",
-                when (fit) {
-                    "высокое" -> Tone.POSITIVE
-                    "частичное" -> Tone.NEUTRAL
-                    else -> Tone.WARNING
-                }
-            )
-        )
-
-        val first = buildString {
-            if (strengths.isNotEmpty()) {
-                append(strengths.take(2).joinToString(" и ").replaceFirstChar { it.uppercase() })
-                append(". ")
+        val signals = listOf(Signal("${level.title}: $fit", fitTone)) + qualitySkills.map { skill ->
+            val tone = when (skill.status) {
+                SkillStatus.CONFIRMED -> Tone.POSITIVE
+                SkillStatus.DISCUSS, SkillStatus.INSUFFICIENT -> Tone.NEUTRAL
             }
-            if (weaknesses.isNotEmpty()) {
-                append("Слабые места: ")
-                append(weaknesses.take(2).joinToString(", "))
-                append(". ")
-            }
+            Signal("${skill.title}: ${skill.status.title.lowercase()}", tone)
+        }
+        val strengths = qualitySkills.filter { it.status == SkillStatus.CONFIRMED }.map { skill ->
+            "${skill.title} — ${skill.evidence.joinToString(", ") { it.criterion.lowercase() }}"
+        }
+        val weaknesses = qualitySkills.filter { it.status != SkillStatus.CONFIRMED }.map { skill ->
+            "${skill.title} — ${skill.status.title.lowercase()}. ${skill.reason}"
+        }
+        val qualitySummary = when (found) {
+            0 -> "В прочитанном коде недостаточно сведений об архитектуре, обработке ошибок и тестах."
+            else -> "Найдены признаки по $found из ${qualitySkills.size} направлений: архитектура, обработка ошибок и тесты."
         }
         val focus = hotspots
             .take(3)
@@ -288,11 +229,11 @@ internal class RepositoryHeuristics(
             "На интервью стоит проверить: ${focus.joinToString(", ")}."
         }
         return Overview(
-            summary = (first + second).trim(),
+            summary = "$qualitySummary $second",
             levelFit = levelFit,
             strengths = strengths,
             weaknesses = weaknesses,
-            signals = signals.take(4)
+            signals = signals
         )
     }
 }

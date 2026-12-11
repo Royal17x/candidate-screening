@@ -10,7 +10,6 @@ internal object CodeSignals {
     val persistence = Regex("""@Transactional\b|\b(transaction|commit|rollback|SaveChangesAsync)\s*[({]|\b(sqlalchemy|JdbcTemplate|RoomDatabase|DbContext|UserDefaults|SharedPreferences|sqflite)\b""")
     val errors = Regex("""\bcatch\s*[(\{]|\bexcept\b[^:]*:|\brunCatching\s*\{|\bif\s+err\s*!=\s*nil\b|\b(?:raise|throw)\s+\w""")
     val tests = Regex("""@Test\b|\[(Test|Fact|Theory)\]|\b(def\s+test_|func\s+Test|func\s+test|assert\w*\s*\(|assert\s+|expect\s*\(|(?:test|describe|testWidgets)\s*\()""")
-    val testIsolation = Regex("""\b(Mockito|mockk|pytest|setUp|beforeEach|mock|patch|fixture|mockito|XCTestCase|Fake\w+)\b""")
     val mobileUi = Regex("""@Composable\b|\b(AndroidViewModel|Fragment|AppCompatActivity|UIViewController|StatefulWidget|StatelessWidget|SafeAreaView)\b|\bstruct\s+\w+\s*:\s*View\b""")
     val mobileState = Regex("""\b(MutableStateFlow|StateFlow|repeatOnLifecycle|collectAsStateWithLifecycle|setState|ObservableObject|viewWillAppear|onSaveInstanceState)\b|@(State|StateObject|Published)\b""")
     val desktopUi = Regex("""\b(ApplicationWindow|JFrame|JavaFX|QWidget|QMainWindow|BrowserWindow|WindowGroup|NSWindow|MainWindow|DispatcherQueue)\b|\bjavafx\.|\bSystem\.Windows\b""")
