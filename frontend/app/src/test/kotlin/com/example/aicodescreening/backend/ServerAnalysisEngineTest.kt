@@ -2,6 +2,7 @@ package com.example.aicodescreening.backend
 
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
+import com.example.aicodescreening.model.Roles
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.UUID
@@ -19,10 +20,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerAnalysisEngineTest {
+    private val settings = AnalysisSettings(role = Roles.BACKEND)
+
     @Test
     fun usesSessionAndLoadsReportAndPaginatedTree() = runBlocking {
         withBackend { engine, requests ->
-            val analysis = engine.analyze("example", "demo", AnalysisSettings()) {}
+            val analysis = engine.analyze("example", "demo", settings) {}
             val result = checkNotNull(analysis.result)
 
             assertEquals(AnalysisStatus.COMPLETED, analysis.status)
@@ -48,7 +51,7 @@ class ServerAnalysisEngineTest {
             assertEquals(UUID.fromString(idempotencyKey).toString(), idempotencyKey)
             val body = Json.parseToJsonElement(submission.body).jsonObject
             assertEquals("https://github.com/example/demo", body.getValue("repositoryUrl").jsonPrimitive.content)
-            assertEquals("ANDROID", body.getValue("roleProfile").jsonPrimitive.content)
+            assertEquals("BACKEND", body.getValue("roleProfile").jsonPrimitive.content)
             assertEquals("PUBLIC", body.getValue("accessMode").jsonPrimitive.content)
             assertFalse(body.getValue("aiConsent").jsonObject.getValue("granted").jsonPrimitive.boolean)
             assertEquals("limit=500&cursor=next%2Fpage%2B", requests.last().query)
@@ -58,7 +61,7 @@ class ServerAnalysisEngineTest {
     @Test
     fun preservesTreeWhenServerPublishesPartialResultWithoutReport() = runBlocking {
         withBackend(BackendAnalysisState.PARTIAL) { engine, _ ->
-            val analysis = engine.analyze("example", "demo", AnalysisSettings()) {}
+            val analysis = engine.analyze("example", "demo", settings) {}
             val result = checkNotNull(analysis.result)
 
             assertTrue(result.isPartial)
@@ -72,7 +75,7 @@ class ServerAnalysisEngineTest {
     fun sendsCancellationToServerWhenAnalysisJobIsCancelled() = runBlocking {
         withBackend(BackendAnalysisState.RUNNING) { engine, requests ->
             val analysisJob = launch {
-                engine.analyze("example", "demo", AnalysisSettings()) { cancel() }
+                engine.analyze("example", "demo", settings) { cancel() }
             }
             analysisJob.join()
 

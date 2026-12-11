@@ -30,10 +30,11 @@ object Roles {
     const val FULL_STACK = "Full-stack-разработчик"
     const val BACKEND = "Backend-разработчик"
     const val FRONTEND = "Frontend-разработчик"
+    // Эти названия ещё встречаются в сохранённых отчётах.
     const val DESKTOP = "Разработчик десктопных приложений"
     const val MOBILE = "Мобильный разработчик"
-    val all = listOf(FULL_STACK, BACKEND, FRONTEND, DESKTOP, MOBILE)
-    const val default = MOBILE
+    val all = listOf(FULL_STACK, BACKEND, FRONTEND)
+    const val default = FULL_STACK
 
     fun fromSavedTitle(title: String?): String = when {
         title != null && title in all -> title
@@ -41,7 +42,7 @@ object Roles {
         else -> default
     }
 
-    fun supportsKotlinServer(role: String): Boolean = role == BACKEND || role == MOBILE
+    fun supportsKotlinServer(role: String): Boolean = role == BACKEND
 }
 
 /** Настройки анализа: экраны «Новый анализ» и «Настройки анализа». */

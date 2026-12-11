@@ -24,7 +24,7 @@ import org.junit.Test
 
 /** Сценарии US-01: снимок коммита, матрица навыков, приватный и пустой репозиторий, лимит GitHub. */
 class AnalysisEngineTest {
-    private val settings = AnalysisSettings(role = Roles.default, level = Level.MIDDLE)
+    private val settings = AnalysisSettings(role = Roles.MOBILE, level = Level.MIDDLE)
     private val sha = "3f9c2ab8d41e07c6a5b2f0e9d8c7b6a5f4e3d2c1"
 
     @Test

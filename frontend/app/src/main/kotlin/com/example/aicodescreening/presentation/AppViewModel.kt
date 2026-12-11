@@ -300,15 +300,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val saved = record.launchSettings
-            val role = Roles.fromSavedTitle(saved?.role ?: record.analysis.role)
+            val savedRole = saved?.role ?: record.analysis.role
+            val role = Roles.fromSavedTitle(savedRole)
             settings = saved?.copy(role = role) ?: AnalysisSettings(role = role, level = record.analysis.level)
             repositoryUrl = record.analysis.repository.url
             startProblem = null
             val previous = backStack.dropLast(1)
             backStack = if (previous.lastOrNull() == Screen.NewAnalysis) previous else previous + Screen.NewAnalysis
             message = when {
+                savedRole != role && role == Roles.default -> "Прежняя должность больше недоступна. Проверьте должность и настройки перед запуском."
                 saved == null -> "В старом отчёте сохранены только ссылка, роль и уровень. Проверьте остальные настройки."
-                saved.requestsKotlinServer && saved.useGigaChat -> "Настройки восстановлены. Для этого анализа включён GigaChat."
+                settings.requestsKotlinServer && settings.useGigaChat -> "Настройки восстановлены. Для этого анализа включён GigaChat."
                 else -> "Настройки предыдущего анализа восстановлены."
             }
         }

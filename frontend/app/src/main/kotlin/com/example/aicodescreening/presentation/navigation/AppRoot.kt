@@ -106,8 +106,6 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         )
 
         Screen.About -> AboutScreen(
-            themeMode = vm.themeMode,
-            onThemeChange = vm::updateThemeMode,
             onPrivacy = { vm.navigate(Screen.Privacy) },
             onTerms = { vm.navigate(Screen.Terms) },
             onBack = back
@@ -213,6 +211,8 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         Screen.Settings -> SettingsScreen(
             settings = vm.settings,
             onSettingsChange = vm::updateSettings,
+            themeMode = vm.themeMode,
+            onThemeChange = vm::updateThemeMode,
             onBack = if (vm.canGoBack) back else null,
             onSave = vm::saveSettings,
             onGigaChat = if (vm.hasServer) ({ vm.navigate(Screen.GigaChat) }) else null
