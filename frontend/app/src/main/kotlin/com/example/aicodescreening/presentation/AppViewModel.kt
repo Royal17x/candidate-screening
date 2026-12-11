@@ -52,10 +52,11 @@ data class StartProblem(val message: String, val example: String? = null)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
+    private val github = GitHubRestClient(io = Dispatchers.IO, token = BuildConfig.GITHUB_TOKEN.ifBlank { null })
 
     private val server = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }
-        ?.let { ServerAnalysisEngine(BackendApi(it)) }
-    private val engine = createRepositoryAnalyzer(server)
+        ?.let { ServerAnalysisEngine(BackendApi(it), github) }
+    private val engine = createRepositoryAnalyzer(server, github)
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
@@ -398,8 +399,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
 }
 
-private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?): RepositoryAnalyzer {
-    val githubToken = BuildConfig.GITHUB_TOKEN.ifBlank { null }
+private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?, github: GitHubRestClient): RepositoryAnalyzer {
     val modelKey = BuildConfig.LLM_API_KEY.ifBlank { null }
     val modelClient = if (modelKey == null) {
         HeuristicOnlyClient
@@ -407,7 +407,7 @@ private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?): RepositoryA
         AnthropicAnalysisClient(modelKey, BuildConfig.LLM_MODEL, Dispatchers.IO)
     }
     val localEngine = AnalysisEngine(
-        github = GitHubRestClient(io = Dispatchers.IO, token = githubToken),
+        github = github,
         insights = modelClient
     )
     return RepositoryAnalyzer { owner, name, settings, onUpdate ->

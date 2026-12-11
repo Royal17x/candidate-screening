@@ -17,7 +17,6 @@ data class InsightRequest(
     val role: String,
     val level: Level,
     val technologies: List<String>,
-    val readme: String?,
     val hotspots: List<Hotspot>,
     val draftSummary: String
 )
@@ -163,7 +162,6 @@ class AnthropicAnalysisClient(
         appendLine("Уровень кандидата: ${request.level.title}")
         appendLine("Стек: ${request.technologies.joinToString().ifBlank { "не определён" }}")
         appendLine("Черновой вывод: ${request.draftSummary}")
-        request.readme?.let { appendLine("README (фрагмент):\n${it.take(3000)}") }
         appendLine()
         appendLine("Ключевые участки кода:")
         request.hotspots.forEach { hotspot ->

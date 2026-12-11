@@ -87,6 +87,10 @@ class PdfReportWriter {
     }
 
     private fun writeSummary(writer: PageFlow, result: AnalysisResult) {
+        result.readmeExcerpt?.let { excerpt ->
+            writer.text("Описание проекта из README", headingPaint, after = 4f)
+            writer.text(excerpt, bodyPaint, after = 12f)
+        }
         writer.text("Резюме", headingPaint, after = 4f)
         writer.text(result.summary, bodyPaint)
         if (result.isPartial) writer.text("Частичный отчёт", mutedPaint)

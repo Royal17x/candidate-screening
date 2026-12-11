@@ -134,25 +134,17 @@ fun NewAnalysisScreen(
                 LevelSelector(settings.level, { onSettingsChange(settings.copy(level = it)) })
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(SurfaceContainerLow, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                SettingRow(
-                    icon = R.drawable.ic_file_text,
-                    title = "Анализировать README",
-                    caption = "Учесть описание и архитектуру",
-                    checked = settings.analyzeReadme,
-                    onCheckedChange = { onSettingsChange(settings.copy(analyzeReadme = it)) }
-                )
-                if (BuildConfig.BACKEND_URL.isNotBlank() && Roles.supportsKotlinServer(settings.role)) {
+            if (BuildConfig.BACKEND_URL.isNotBlank() && Roles.supportsKotlinServer(settings.role)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceContainerLow, RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
                     SettingRow(
                         icon = R.drawable.ic_file_text,
                         title = "Серверный анализ Kotlin",
-                        caption = "Для Kotlin Backend и Android. Выключите для анализа других языков на устройстве.",
+                        caption = "Для Kotlin Backend. Выключите для анализа других языков на устройстве.",
                         checked = settings.useKotlinServer,
                         onCheckedChange = { onSettingsChange(settings.copy(useKotlinServer = it)) }
                     )

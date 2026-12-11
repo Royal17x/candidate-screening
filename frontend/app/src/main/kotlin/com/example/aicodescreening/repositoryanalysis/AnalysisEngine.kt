@@ -17,6 +17,8 @@ import com.example.aicodescreening.repositoryanalysis.github.GitHubFailure
 import com.example.aicodescreening.repositoryanalysis.github.GitHubSource
 import com.example.aicodescreening.repositoryanalysis.github.RepositorySnapshot
 import com.example.aicodescreening.repositoryanalysis.github.SnapshotLimits
+import com.example.aicodescreening.repositoryanalysis.github.isRootReadme
+import com.example.aicodescreening.repositoryanalysis.github.readmeExcerpt
 import com.example.aicodescreening.repositoryanalysis.skills.Rubric
 import com.example.aicodescreening.repositoryanalysis.skills.Rubrics
 import com.example.aicodescreening.repositoryanalysis.skills.SkillEvaluator
@@ -87,7 +89,8 @@ class AnalysisEngine(
         }
         val languages = sources.keys.mapNotNull(SourceLanguage::forPath)
             .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
-        val readme = if (settings.analyzeReadme) snapshot.readmeExcerpt() else null
+        val readme = snapshot.texts.entries.firstOrNull { (path, _) -> isRootReadme(path) }
+            ?.value?.let(::readmeExcerpt)
         val projectStack = snapshot.detectTechnologies(languages)
         val technologies = if (settings.factors.technologies) projectStack else emptyList()
         val relatedStack = technologies.take(3)
@@ -116,13 +119,12 @@ class AnalysisEngine(
                 .withStage(AnalysisStep.QUESTIONS, StageState.ACTIVE)
         }
 
-        val overview = heuristics.overview(entries, technologies, localHotspots, readme)
+        val overview = heuristics.overview(entries, localHotspots)
         val enrichmentRequest = InsightRequest(
             repository = "$owner/$name",
             role = settings.role,
             level = settings.level,
             technologies = technologies,
-            readme = readme,
             hotspots = localHotspots,
             draftSummary = overview.summary
         )
@@ -158,6 +160,7 @@ class AnalysisEngine(
             estimatedInterviewMinutes = estimateMinutes(questions.size),
             entries = limitEntries(entries, sources.keys),
             usedLanguageModel = enrichment != null,
+            readmeExcerpt = readme,
             isPartial = snapshot.truncated,
             warnings = if (snapshot.truncated) {
                 listOf("Часть файлов пропущена из-за ограничения размера или недоступна на GitHub.")
@@ -221,10 +224,6 @@ class AnalysisEngine(
         }
         return TechDetector.detect(entries, manifests, languages)
     }
-
-    private fun RepositorySnapshot.readmeExcerpt(): String? =
-        texts.entries.firstOrNull { (path, _) -> '/' !in path && path.startsWith("readme", ignoreCase = true) }
-            ?.value?.take(20_000)
 
     private suspend fun inspectSources(
         sources: Map<String, String>,

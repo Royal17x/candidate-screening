@@ -30,7 +30,6 @@ import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.model.ThemeMode
-import com.example.aicodescreening.presentation.components.AppSwitch
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.LevelSelector
 import com.example.aicodescreening.presentation.components.OutlinedPillButton
@@ -104,19 +103,6 @@ fun SettingsScreen(
                 onSettingsChange(settings.copy(factors = factors))
             }
 
-            SectionHeading("Источник и доступ")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(SurfaceContainerLow, RoundedCornerShape(16.dp))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                SwitchRow("Анализировать README", "Учитывать описание и решения", settings.analyzeReadme) {
-                    onSettingsChange(settings.copy(analyzeReadme = it))
-                }
-            }
-
             onGigaChat?.let {
                 SectionHeading("Искусственный интеллект")
                 OutlinedPillButton("GigaChat", it, icon = R.drawable.ic_sparkles)
@@ -182,20 +168,6 @@ private fun FactorRow(title: String, caption: String, checked: Boolean, onChange
             onCheckedChange = onChange,
             colors = CheckboxDefaults.colors(checkedColor = Primary, checkmarkColor = OnPrimary)
         )
-        TitleWithCaption(title, caption)
-    }
-}
-
-@Composable
-private fun SwitchRow(title: String, caption: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        AppSwitch(checked, onChange)
         TitleWithCaption(title, caption)
     }
 }

@@ -192,9 +192,7 @@ internal class RepositoryHeuristics(
 
     fun overview(
         entries: List<Entry>,
-        technologies: List<String>,
-        hotspots: List<Hotspot>,
-        readme: String?
+        hotspots: List<Hotspot>
     ): Overview {
         val files = entries.filter { !it.isDirectory }
         val codeFiles = files.filter { isCodeFile(it.path) }
@@ -204,7 +202,6 @@ internal class RepositoryHeuristics(
         val layers = directories.count { it in layerNames }
         val hasCi = files.any { it.path.startsWith(".github/workflows/") || it.path.endsWith(".gitlab-ci.yml") }
         val hasDocker = files.any { extension(it.path) == "dockerfile" || it.path.contains("docker-compose") }
-        val hasReadme = readme != null && readme.length > 200
 
         val strengths = ArrayList<String>()
         val weaknesses = ArrayList<String>()
@@ -238,7 +235,6 @@ internal class RepositoryHeuristics(
         }
         if (hasCi) strengths += "настроен CI" else if (level != Level.JUNIOR) weaknesses += "нет CI"
         if (hasDocker) strengths += "есть контейнеризация"
-        if (!hasReadme) weaknesses += "README не описывает проект"
 
         // Оценка зрелости проекта относительно ожиданий уровня.
         var maturity = 0
@@ -246,7 +242,6 @@ internal class RepositoryHeuristics(
         if (testFiles.isNotEmpty()) maturity += 1
         if (testRatio >= 0.15) maturity += 1
         if (hasCi) maturity += 1
-        if (hasReadme) maturity += 1
         if (hotspots.count { it.complexity == Complexity.HIGH } >= 2) maturity += 1
         if (codeFiles.size >= 40) maturity += 1
         val expected = when (level) {

@@ -5,6 +5,8 @@ import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
 import com.example.aicodescreening.repositoryanalysis.RepositoryAnalyzer
 import com.example.aicodescreening.repositoryanalysis.RoleProfile
+import com.example.aicodescreening.repositoryanalysis.github.GitHubRestClient
+import com.example.aicodescreening.repositoryanalysis.github.isRootReadme
 import com.example.aicodescreening.repositoryanalysis.runningAnalysis
 import java.time.Instant
 import java.util.UUID
@@ -18,7 +20,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Ведёт один анализ в анонимной сессии сервера и возвращает данные для экранов Android. */
-internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAnalyzer {
+internal class ServerAnalysisEngine(
+    private val api: BackendApi,
+    private val github: GitHubRestClient
+) : RepositoryAnalyzer {
     private val analysisLock = Mutex()
     private var currentSession: BackendSession? = null
 
@@ -52,7 +57,9 @@ internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAna
                 BackendAnalysisState.COMPLETED, BackendAnalysisState.PARTIAL -> {
                     val report = loadReport(session, analysisId, status.status)
                     val tree = loadTree(session, analysisId)
-                    snapshot.withBackendResult(status, report, tree)
+                    val readmePath = tree.entries.firstOrNull { it.kind == "blob" && isRootReadme(it.path) }?.path
+                    val excerpt = readmePath?.let { github.readRepositoryReadme(owner, name, tree.commitSha, it) }
+                    snapshot.withBackendResult(status, report, tree, excerpt)
                 }
                 else -> throw BackendFailure(status.failureMessage())
             }
@@ -161,7 +168,8 @@ internal class ServerAnalysisEngine(private val api: BackendApi) : RepositoryAna
 
 private fun Analysis.toBackendRequest(settings: AnalysisSettings): CreateBackendAnalysis {
     val options = BackendAnalysisOptions(
-        analyzeReadme = settings.analyzeReadme,
+        // README скачивается отдельно, без участия в серверном анализе исходников.
+        analyzeReadme = false,
         analyzeStructure = settings.factors.structure,
         analyzeTechnologies = settings.factors.technologies,
         analyzeKeyPlaces = settings.factors.roleHotspots

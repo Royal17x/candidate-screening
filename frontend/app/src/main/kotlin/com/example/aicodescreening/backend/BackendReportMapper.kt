@@ -35,7 +35,8 @@ internal fun Analysis.withBackendProgress(status: BackendAnalysisStatus, elapsed
 internal fun Analysis.withBackendResult(
     status: BackendAnalysisStatus,
     report: BackendAnalysisReport?,
-    tree: BackendAnalysisTree
+    tree: BackendAnalysisTree,
+    readmeExcerpt: String?
 ): Analysis {
     if (report != null && report.commitSha != tree.commitSha) {
         throw BackendFailure("Сервер вернул отчёт и дерево из разных коммитов.")
@@ -71,7 +72,8 @@ internal fun Analysis.withBackendResult(
         usedLanguageModel = report?.components?.get("aiEnrichment") == "READY",
         skillsAvailable = false,
         isPartial = status.status == BackendAnalysisState.PARTIAL,
-        warnings = warnings
+        warnings = warnings,
+        readmeExcerpt = readmeExcerpt
     )
     return copy(
         status = AnalysisStatus.COMPLETED,

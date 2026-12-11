@@ -127,6 +127,31 @@ class GitHubRestClient(
         return ref.getJSONObject("object").getString("sha")
     }
 
+    internal suspend fun readRepositoryReadme(owner: String, name: String, sha: String, path: String): String? {
+        return try {
+            request(
+                "/${encode(owner)}/${encode(name)}/${encode(sha)}/${encode(path)}",
+                host = rawBaseUrl,
+                apiRequest = false,
+                timeoutMillis = 5_000
+            ) { stream ->
+                val reader = stream.bufferedReader(Charsets.UTF_8)
+                val characters = CharArray(README_EXCERPT_LENGTH + 1)
+                var count = 0
+                while (count < characters.size) {
+                    currentCoroutineContext().ensureActive()
+                    val read = reader.read(characters, count, characters.size - count)
+                    if (read < 0) break
+                    count += read
+                }
+                readmeExcerpt(String(characters, 0, count))
+            }
+        } catch (_: GitHubException) {
+            // Сбой загрузки описания не мешает открыть готовый отчёт.
+            null
+        }
+    }
+
     override suspend fun snapshot(
         owner: String,
         name: String,
@@ -207,12 +232,13 @@ class GitHubRestClient(
         path: String,
         host: String = baseUrl,
         apiRequest: Boolean = true,
+        timeoutMillis: Int? = null,
         read: suspend (InputStream) -> T
     ): T = withContext(io) {
         val connection = try {
             (URL(host + path).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
+                connectTimeout = timeoutMillis ?: 15_000
+                readTimeout = timeoutMillis ?: 30_000
                 instanceFollowRedirects = apiRequest
                 if (apiRequest) {
                     setRequestProperty("Accept", "application/vnd.github+json")

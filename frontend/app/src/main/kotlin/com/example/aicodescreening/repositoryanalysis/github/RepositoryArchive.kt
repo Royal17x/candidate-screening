@@ -81,7 +81,7 @@ internal object RepositoryArchive {
             RepositoryHeuristics.isIgnored(path) -> FileKind.SKIP
             RepositoryHeuristics.isCodeFile(path) -> FileKind.SOURCE
             TechDetector.isManifest(path) -> FileKind.TEXT
-            fileName.startsWith("readme") && '/' !in path -> FileKind.TEXT
+            isRootReadme(path) -> FileKind.TEXT
             else -> FileKind.SKIP
         }
     }

@@ -113,6 +113,24 @@ class AnalysisEngineTest {
     }
 
     @Test
+    fun showsReadmeWithoutUsingItAsEvidenceOrForLevelFit() = runTest {
+        val sourceFiles = sampleFiles - "README.md"
+        val description = "Android-приложение магазина."
+        val withoutReadme = analyze(sourceFiles, Roles.MOBILE)
+        val withReadme = analyze(
+            sourceFiles + ("ReadMe.md" to "$description\n" + "fun process() = TODO()\n".repeat(40)),
+            Roles.MOBILE
+        )
+
+        assertEquals(null, withoutReadme.readmeExcerpt)
+        assertTrue(withReadme.readmeExcerpt.orEmpty().startsWith(description))
+        assertEquals(withoutReadme.skills, withReadme.skills)
+        assertEquals(withoutReadme.levelFit, withReadme.levelFit)
+        assertEquals(withoutReadme.weaknesses, withReadme.weaknesses)
+        assertFalse(withoutReadme.weaknesses.any { "README" in it })
+    }
+
+    @Test
     fun hotspotSearchInspectsAll904KotlinFilesIncludingTheLastSource() = runTest {
         val files = (1..903).associate { "src/Source$it.kt" to "val number$it = $it" }
         val lastSource = "src/Service.kt"
@@ -281,7 +299,7 @@ class AnalysisEngineTest {
             val entries = (dirs.map { Entry(it, true, 0) } + files.map { (path, text) -> Entry(path, false, text.length.toLong()) })
                 .sortedBy { it.path }
             val texts = files.filterKeys {
-                RepositoryHeuristics.isCodeFile(it) || TechDetector.isManifest(it) || it.startsWith("README")
+                RepositoryHeuristics.isCodeFile(it) || TechDetector.isManifest(it) || it.startsWith("README", ignoreCase = true)
             }
             return RepositorySnapshot(entries, texts, truncated = false)
         }

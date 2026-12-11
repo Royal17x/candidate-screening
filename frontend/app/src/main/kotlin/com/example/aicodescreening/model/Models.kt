@@ -50,7 +50,6 @@ object Roles {
 data class AnalysisSettings(
     val role: String = Roles.default,
     val level: Level = Level.MIDDLE,
-    val analyzeReadme: Boolean = true,
     val factors: AnalysisFactors = AnalysisFactors(),
     val useKotlinServer: Boolean = false,
     val useGigaChat: Boolean = false
@@ -208,7 +207,8 @@ data class AnalysisResult(
     val usedLanguageModel: Boolean,
     val skillsAvailable: Boolean = true,
     val isPartial: Boolean = false,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val readmeExcerpt: String? = null
 )
 
 @Serializable

@@ -164,6 +164,13 @@ fun ResultScreen(
                 SkillsSummary(result.skills, result.rubricVersion, onSkills)
             }
 
+            result.readmeExcerpt?.let { excerpt ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SectionHeading("Описание проекта из README")
+                    Text(excerpt, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
+                }
+            }
+
             // Краткое резюме.
             Column(
                 modifier = Modifier

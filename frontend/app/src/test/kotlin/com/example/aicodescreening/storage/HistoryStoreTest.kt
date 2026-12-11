@@ -43,7 +43,7 @@ class HistoryStoreTest {
         val analysis = SampleData.completed
         val updatedNotes = mapOf("q2" to QuestionNote(text = "Уточнить выбор архитектуры"))
         val settings = AnalysisSettings(
-            role = Roles.BACKEND, level = Level.SENIOR, analyzeReadme = false,
+            role = Roles.BACKEND, level = Level.SENIOR,
             factors = AnalysisFactors(technologies = false), useKotlinServer = true, useGigaChat = true
         )
 
