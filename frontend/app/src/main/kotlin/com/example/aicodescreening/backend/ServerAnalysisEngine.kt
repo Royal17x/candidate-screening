@@ -3,7 +3,6 @@ package com.example.aicodescreening.backend
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
-import com.example.aicodescreening.repositoryanalysis.RepositoryAnalyzer
 import com.example.aicodescreening.repositoryanalysis.RoleProfile
 import com.example.aicodescreening.repositoryanalysis.github.GitHubRestClient
 import com.example.aicodescreening.repositoryanalysis.github.isRootReadme
@@ -23,7 +22,7 @@ import kotlinx.coroutines.withContext
 internal class ServerAnalysisEngine(
     private val api: BackendApi,
     private val github: GitHubRestClient
-) : RepositoryAnalyzer {
+) {
     private val analysisLock = Mutex()
     private var currentSession: BackendSession? = null
 
@@ -31,7 +30,7 @@ internal class ServerAnalysisEngine(
         withSessionRetry(api::checkGigaChat)
     }
 
-    override suspend fun analyze(
+    suspend fun analyze(
         owner: String,
         name: String,
         settings: AnalysisSettings,

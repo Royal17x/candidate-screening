@@ -19,6 +19,12 @@ import com.example.aicodescreening.model.summarizeAnswers
 import com.example.aicodescreening.model.RepositoryInfo
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
+import com.example.aicodescreening.repositoryanalysis.briefSummary
+import com.example.aicodescreening.repositoryanalysis.interviewFocus
+import com.example.aicodescreening.repositoryanalysis.itemsToVerify
+import com.example.aicodescreening.repositoryanalysis.languagesInSnapshot
+import com.example.aicodescreening.repositoryanalysis.projectDescription
+import com.example.aicodescreening.repositoryanalysis.technologiesWithoutLanguages
 import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneId
@@ -92,17 +98,35 @@ class PdfReportWriter {
     }
 
     private fun writeSummary(writer: PageFlow, result: AnalysisResult) {
-        result.readmeExcerpt?.let { excerpt ->
-            writer.text("Описание проекта из README", headingPaint, after = 4f)
-            writer.text(excerpt, bodyPaint, after = 12f)
+        val languages = result.languagesInSnapshot()
+        val technologies = result.technologiesWithoutLanguages(languages)
+        if (languages.isNotEmpty()) {
+            writer.text("Языки по числу файлов", headingPaint, after = 4f)
+            writer.text(languages.joinToString(", ") { "${it.name} · ${it.count}" }, bodyPaint)
         }
-        writer.text("Резюме", headingPaint, after = 4f)
-        writer.text(result.summary, bodyPaint)
+        if (technologies.isNotEmpty()) writer.text("Технологии — ${technologies.joinToString(", ")}", bodyPaint)
+
+        writer.text("Краткое резюме", headingPaint, after = 4f)
+        writer.text(result.briefSummary(), bodyPaint)
         if (result.isPartial) writer.text("Частичный отчёт", mutedPaint)
         for (warning in result.warnings) writer.text(warning, mutedPaint)
         if (result.levelFit.isNotBlank()) writer.text(result.levelFit, bodyPaint)
-        if (result.technologies.isNotEmpty()) writer.text("Стек: ${result.technologies.joinToString(", ")}", bodyPaint)
+        writeSummaryBlock(writer, "Подтверждено в коде", result.strengths.take(3))
+        writeSummaryBlock(writer, "Что уточнить", result.itemsToVerify())
+        result.interviewFocus()?.let { writeSummaryBlock(writer, "Первый вопрос для обсуждения", listOf(it)) }
+
+        result.projectDescription()?.let { excerpt ->
+            writer.text("Описание проекта из README", headingPaint, after = 4f)
+            writer.text(excerpt, bodyPaint, after = 12f)
+        }
         writer.space(12f)
+    }
+
+    private fun writeSummaryBlock(writer: PageFlow, title: String, items: List<String>) {
+        if (items.isEmpty()) return
+        writer.text(title, strongPaint)
+        for (item in items) writer.text(item, bodyPaint)
+        writer.space(6f)
     }
 
     private fun writeSkills(writer: PageFlow, skills: List<SkillAssessment>, repository: RepositoryInfo) {

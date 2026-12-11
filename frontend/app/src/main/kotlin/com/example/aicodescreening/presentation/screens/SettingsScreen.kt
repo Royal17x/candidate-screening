@@ -55,7 +55,8 @@ fun SettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onBack: (() -> Unit)?,
     onSave: () -> Unit,
-    onGigaChat: (() -> Unit)? = null
+    onGigaChat: (() -> Unit)? = null,
+    recalculateReport: Boolean = false
 ) {
     Column(
         Modifier
@@ -113,9 +114,15 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                PrimaryButton("Сохранить настройки", R.drawable.ic_check, onSave, large = false)
+                PrimaryButton(
+                    if (recalculateReport) "Пересчитать отчёт" else "Сохранить настройки",
+                    R.drawable.ic_check,
+                    onSave,
+                    large = false
+                )
                 Text(
-                    "Применится к следующему анализу",
+                    if (recalculateReport) "Прежний отчёт и ответы останутся в истории"
+                    else "Применится к следующему анализу",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnSurfaceVariant,
                     textAlign = TextAlign.Center

@@ -136,7 +136,7 @@ class GitHubRestClient(
                 timeoutMillis = 5_000
             ) { stream ->
                 val reader = stream.bufferedReader(Charsets.UTF_8)
-                val characters = CharArray(README_EXCERPT_LENGTH + 1)
+                val characters = CharArray(README_PREFIX_LENGTH)
                 var count = 0
                 while (count < characters.size) {
                     currentCoroutineContext().ensureActive()

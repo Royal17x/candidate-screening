@@ -113,7 +113,7 @@ class AnthropicAnalysisClient(
         val hotspotFiles = request.hotspots.associate { hotspot -> hotspot.id to hotspot.fileName }
         val explanations = json.optJSONObject("whyImportant")
         return InsightResult(
-            summary = json.optString("summary").takeIf { it.isNotBlank() },
+            summary = json.optString("summary").trim().takeIf { it.isNotBlank() && it.length <= 360 },
             questions = readQuestions(json.optJSONArray("questions"), hotspotFiles),
             whyImportant = explanations?.keys()?.asSequence()
                 ?.associateWith { id -> explanations.optString(id) }.orEmpty()
@@ -158,7 +158,7 @@ class AnthropicAnalysisClient(
         }
         appendLine()
         append(
-            "Ответь строго JSON: {\"summary\": \"2–3 предложения\", " +
+            "Ответь строго JSON: {\"summary\": \"1–2 коротких предложения о том, что видно в коде\", " +
                 "\"questions\": [{\"text\": \"...\", \"category\": \"...\", \"hotspotId\": \"h1\"}], " +
                 "\"whyImportant\": {\"h1\": \"...\"}}"
         )

@@ -231,7 +231,8 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
             onThemeChange = vm::updateThemeMode,
             onBack = if (vm.canGoBack) back else null,
             onSave = vm::saveSettings,
-            onGigaChat = if (vm.hasServer) ({ vm.navigate(Screen.GigaChat) }) else null
+            onGigaChat = if (vm.hasServer) ({ vm.navigate(Screen.GigaChat) }) else null,
+            recalculateReport = vm.willRecalculateReport
         )
 
         Screen.GigaChat -> GigaChatScreen(

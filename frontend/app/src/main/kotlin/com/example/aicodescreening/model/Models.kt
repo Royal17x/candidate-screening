@@ -191,6 +191,9 @@ data class Metrics(
 )
 
 @Serializable
+data class LanguageFiles(val name: String, val count: Int)
+
+@Serializable
 data class AnalysisResult(
     /** Версия рубрики навыков, по которой построена матрица (NFR-06). */
     val rubricVersion: String,
@@ -210,7 +213,8 @@ data class AnalysisResult(
     val skillsAvailable: Boolean = true,
     val isPartial: Boolean = false,
     val warnings: List<String> = emptyList(),
-    val readmeExcerpt: String? = null
+    val readmeExcerpt: String? = null,
+    val languageFiles: List<LanguageFiles>? = null
 )
 
 @Serializable

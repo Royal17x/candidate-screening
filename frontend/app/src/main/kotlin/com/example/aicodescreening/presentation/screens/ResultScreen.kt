@@ -1,7 +1,6 @@
 package com.example.aicodescreening.presentation.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -39,9 +37,7 @@ import com.example.aicodescreening.presentation.components.IconTile
 import com.example.aicodescreening.presentation.components.MetadataChip
 import com.example.aicodescreening.presentation.components.OutlinedPillButton
 import com.example.aicodescreening.presentation.components.PrimaryButton
-import com.example.aicodescreening.presentation.components.SectionHeading
 import com.example.aicodescreening.presentation.components.elevatedCard
-import com.example.aicodescreening.presentation.components.toneColors
 import com.example.aicodescreening.presentation.questionsWord
 import com.example.aicodescreening.presentation.theme.AICodeScreeningTheme
 import com.example.aicodescreening.presentation.theme.Accent
@@ -53,12 +49,17 @@ import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
 import com.example.aicodescreening.presentation.theme.OnWarningContainer
 import com.example.aicodescreening.presentation.theme.WarningContainer
-import com.example.aicodescreening.presentation.theme.OutlineVariant
 import com.example.aicodescreening.presentation.theme.Primary
 import com.example.aicodescreening.presentation.theme.PrimaryContainer
 import com.example.aicodescreening.presentation.theme.SuccessContainer
 import com.example.aicodescreening.presentation.theme.SurfaceContainerLow
 import com.example.aicodescreening.preview.SampleData
+import com.example.aicodescreening.repositoryanalysis.briefSummary
+import com.example.aicodescreening.repositoryanalysis.interviewFocus
+import com.example.aicodescreening.repositoryanalysis.itemsToVerify
+import com.example.aicodescreening.repositoryanalysis.languagesInSnapshot
+import com.example.aicodescreening.repositoryanalysis.projectDescription
+import com.example.aicodescreening.repositoryanalysis.technologiesWithoutLanguages
 import java.time.Duration
 import java.time.Instant
 
@@ -77,6 +78,8 @@ fun ResultScreen(
     onNewAnalysis: () -> Unit
 ) {
     val result = analysis.result ?: return
+    val languages = result.languagesInSnapshot()
+    val technologies = result.technologiesWithoutLanguages(languages)
     Column(Modifier.fillMaxSize().background(Background)) {
         AppTopBar(
             title = "Результат анализа",
@@ -134,21 +137,8 @@ fun ResultScreen(
                         color = OnSurfaceVariant
                     )
                 }
-                if (result.technologies.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        result.technologies.forEach { tech ->
-                            Box(
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .border(1.dp, OutlineVariant, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(tech, style = MaterialTheme.typography.labelLarge, color = OnSurface)
-                            }
-                        }
-                    }
-                }
+                ReportTags("Языки по числу файлов", languages.map { "${it.name} · ${it.count}" })
+                ReportTags("Технологии", technologies)
             }
 
             // Метрики.
@@ -164,13 +154,6 @@ fun ResultScreen(
                 SkillsSummary(result.skills, result.rubricVersion, onSkills)
             }
 
-            result.readmeExcerpt?.let { excerpt ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SectionHeading("Описание проекта из README")
-                    Text(excerpt, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
-                }
-            }
-
             // Краткое резюме.
             Column(
                 modifier = Modifier
@@ -183,29 +166,30 @@ fun ResultScreen(
                     DrawableIcon(R.drawable.ic_sparkles, 20.dp)
                     Text("Краткое резюме", style = MaterialTheme.typography.titleMedium, color = Accent)
                 }
-                Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = OnSurface)
+                Text(result.briefSummary(), style = MaterialTheme.typography.bodyMedium, color = OnSurface)
+                if (result.levelFit.isNotBlank()) {
+                    Text(result.levelFit, style = MaterialTheme.typography.labelLarge, color = OnSurfaceVariant)
+                }
+                SummaryBlock("Подтверждено в коде", result.strengths.take(3))
+                SummaryBlock("Что уточнить", result.itemsToVerify())
+                if (!result.skillsAvailable) {
+                    SummaryBlock("Наблюдения сервера", result.signals.map { it.label })
+                }
+                result.interviewFocus()?.let { question ->
+                    SummaryBlock("Первый вопрос для обсуждения", listOf(question))
+                }
                 if (result.usedLanguageModel) {
                     MetadataChip("Вопросы дополнены ИИ", SuccessContainer, OnSuccessContainer)
                 }
                 for (warning in result.warnings) {
                     Text(warning, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                 }
-                if (result.signals.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        result.signals.forEach { signal ->
-                            val (container, content) = toneColors(signal.tone)
-                            MetadataChip(signal.label, container, content)
-                        }
-                    }
-                }
-                Text(
-                    "Результат — подсказка для интервьюера. Решение о кандидате принимает человек.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OnSurfaceVariant
-                )
             }
 
-            SectionHeading("Рекомендуемый следующий шаг", "Начните с самых релевантных мест")
+            result.projectDescription()?.let { excerpt ->
+                SummaryBlock("Описание проекта из README", listOf(excerpt))
+            }
+
             Column(
                 Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -220,6 +204,31 @@ fun ResultScreen(
                 OutlinedPillButton("Экспорт в PDF", onClick = onExportPdf, icon = R.drawable.ic_file_text)
                 TextButton(onClick = onNewAnalysis) { Text("Новый анализ", color = Primary) }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReportTags(title: String, labels: List<String>) {
+    if (labels.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = OnSurface)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (label in labels) {
+                MetadataChip(label, SurfaceContainerLow, OnSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryBlock(title: String, items: List<String>) {
+    if (items.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = OnSurface)
+        for (item in items) {
+            Text(item, style = MaterialTheme.typography.bodyMedium, color = OnSurfaceVariant)
         }
     }
 }

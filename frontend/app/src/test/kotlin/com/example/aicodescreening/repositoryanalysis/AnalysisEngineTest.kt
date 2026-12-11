@@ -118,12 +118,15 @@ class AnalysisEngineTest {
         val description = "Android-приложение магазина."
         val withoutReadme = analyze(sourceFiles, Roles.MOBILE)
         val withReadme = analyze(
-            sourceFiles + ("ReadMe.md" to "$description\n" + "fun process() = TODO()\n".repeat(40)),
+            sourceFiles + ("ReadMe.md" to
+                "<div><picture><img src=\"logo.png\"></picture></div>\n$description\n" +
+                "fun process() = TODO()\n".repeat(40)),
             Roles.MOBILE
         )
 
         assertEquals(null, withoutReadme.readmeExcerpt)
         assertTrue(withReadme.readmeExcerpt.orEmpty().startsWith(description))
+        assertFalse(withReadme.readmeExcerpt.orEmpty().contains("logo.png"))
         assertEquals(withoutReadme.skills, withReadme.skills)
         assertEquals(withoutReadme.levelFit, withReadme.levelFit)
         assertEquals(withoutReadme.weaknesses, withReadme.weaknesses)
@@ -251,16 +254,44 @@ class AnalysisEngineTest {
         }
         val engine = AnalysisEngine(github)
 
-        engine.analyze("alexdev", "shop-android", settings) {}
+        val first = engine.analyze("alexdev", "shop-android", settings) {}
         val repeat = engine.analyze("alexdev", "shop-android", settings.copy(level = Level.SENIOR)) {}
         assertEquals(listOf(sha), downloads)
         assertEquals(Level.SENIOR, repeat.level)
         assertEquals(sha, repeat.repository.commitSha)
 
         currentSha = "0".repeat(40)
+        val recalculated = engine.analyze(
+            "alexdev", "shop-android", settings.copy(level = Level.JUNIOR), source = first.repository
+        ) {}
+        assertEquals(listOf(sha), downloads)
+        assertEquals(sha, recalculated.repository.commitSha)
+        assertEquals(Level.JUNIOR, recalculated.level)
+        assertTrue(recalculated.result?.questions?.first()?.text != first.result?.questions?.first()?.text)
+
         val updated = engine.analyze("alexdev", "shop-android", settings) {}
         assertEquals(listOf(sha, currentSha), downloads)
         assertEquals(currentSha, updated.repository.commitSha)
+    }
+
+    @Test
+    fun reportsOnlyLanguagesWithSourceFilesAndSortsByNumberOfFiles() = runTest {
+        val files = mapOf(
+            "code/Api.kt" to "fun api() = Unit",
+            "code/other.PY" to "def other(): return 0",
+            "code/first.py" to "def first(): return 1",
+            "code/third.py" to "def third(): return 3",
+            "code/Screen.ts" to "export const title = 'Hello'",
+            "code/legacy.c" to "int main() { return 0; }",
+            "vendor/Generated.java" to "class Generated {}",
+            "code/generated.d.ts" to "declare const generated: string",
+            "README.md" to "Examples in Java, Ruby and Rust"
+        )
+        val report = analyze(files, Roles.FULL_STACK)
+        assertEquals(
+            listOf("Python" to 3, "C" to 1, "Kotlin" to 1, "TypeScript" to 1),
+            report.languagesInSnapshot().map { it.name to it.count }
+        )
     }
 
     @Test

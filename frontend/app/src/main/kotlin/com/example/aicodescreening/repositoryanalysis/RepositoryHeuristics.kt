@@ -199,7 +199,7 @@ internal class RepositoryHeuristics(
         val signals: List<Signal>
     )
 
-    fun overview(skills: List<SkillAssessment>, hotspots: List<Hotspot>): Overview {
+    fun overview(skills: List<SkillAssessment>): Overview {
         val qualitySkills = CodeQualityRubric.skills.map { rule -> skills.first { it.id == rule.id } }
         val confirmed = qualitySkills.count { it.status == SkillStatus.CONFIRMED }
         val found = qualitySkills.count { it.status != SkillStatus.INSUFFICIENT }
@@ -224,24 +224,18 @@ internal class RepositoryHeuristics(
         val strengths = qualitySkills.filter { it.status == SkillStatus.CONFIRMED }.map { skill ->
             "${skill.title} — ${skill.evidence.joinToString(", ") { it.criterion.lowercase() }}"
         }
-        val weaknesses = qualitySkills.filter { it.status != SkillStatus.CONFIRMED }.map { skill ->
-            "${skill.title} — ${skill.status.title.lowercase()}. ${skill.reason}"
+        val weaknesses = CodeQualityRubric.skills.zip(qualitySkills).mapNotNull { (rule, skill) ->
+            if (skill.status == SkillStatus.CONFIRMED) return@mapNotNull null
+            val observed = skill.evidence.map { it.criterion }.toSet()
+            val missing = rule.criteria.filterNot { it.title in observed }.joinToString(", ") { "«${it.title.lowercase()}»" }
+            "${skill.title} — стоит обсудить $missing."
         }
         val qualitySummary = when (found) {
             0 -> "В прочитанном коде недостаточно сведений об архитектуре, обработке ошибок и тестах."
-            else -> "Найдены признаки по $found из ${qualitySkills.size} направлений: архитектура, обработка ошибок и тесты."
-        }
-        val focus = hotspots
-            .take(3)
-            .map { it.title.replaceFirstChar { c -> c.lowercase() } }
-            .distinct()
-        val second = if (focus.isEmpty()) {
-            "Ключевых участков для интервью найдено немного — стоит обсудить общий подход кандидата."
-        } else {
-            "На интервью стоит проверить: ${focus.joinToString(", ")}."
+            else -> "По исходникам подтверждено $confirmed из ${qualitySkills.size} направлений."
         }
         return Overview(
-            summary = "$qualitySummary $second",
+            summary = qualitySummary,
             levelFit = levelFit,
             strengths = strengths,
             weaknesses = weaknesses,

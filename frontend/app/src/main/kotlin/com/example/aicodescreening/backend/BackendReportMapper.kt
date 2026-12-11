@@ -16,6 +16,7 @@ import com.example.aicodescreening.model.StageState
 import com.example.aicodescreening.model.Tone
 import com.example.aicodescreening.repositoryanalysis.RepositoryHeuristics
 import com.example.aicodescreening.repositoryanalysis.RoleProfile
+import com.example.aicodescreening.repositoryanalysis.countLanguageFiles
 
 internal fun Analysis.withBackendProgress(status: BackendAnalysisStatus, elapsedSeconds: Long): Analysis {
     val stage = when (status.stage) {
@@ -80,7 +81,8 @@ internal fun Analysis.withBackendResult(
         skillsAvailable = false,
         isPartial = status.status == BackendAnalysisState.PARTIAL,
         warnings = warnings,
-        readmeExcerpt = readmeExcerpt
+        readmeExcerpt = readmeExcerpt,
+        languageFiles = countLanguageFiles(entries)
     )
     return copy(
         status = AnalysisStatus.COMPLETED,

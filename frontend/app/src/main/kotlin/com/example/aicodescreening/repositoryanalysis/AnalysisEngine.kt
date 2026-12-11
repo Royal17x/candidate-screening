@@ -9,6 +9,7 @@ import com.example.aicodescreening.model.Entry
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Metrics
 import com.example.aicodescreening.model.Question
+import com.example.aicodescreening.model.RepositoryInfo
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
 import com.example.aicodescreening.model.SourceLanguage
@@ -56,6 +57,7 @@ class AnalysisEngine(
         owner: String,
         name: String,
         settings: AnalysisSettings,
+        source: RepositoryInfo? = null,
         onUpdate: (Analysis) -> Unit
     ): Analysis {
         val startedAt = now()
@@ -75,7 +77,7 @@ class AnalysisEngine(
         )
         val heuristics = RepositoryHeuristics(settings.role, settings.level, settings.factors)
         progress.publish()
-        val snapshot = downloadSnapshot(owner, name, progress)
+        val snapshot = downloadSnapshot(owner, name, progress, source)
         val entries = snapshot.entries
 
         val sources = snapshot.texts.filterKeys { RepositoryHeuristics.isCodeFile(it) }
@@ -121,7 +123,7 @@ class AnalysisEngine(
                 .withStage(AnalysisStep.QUESTIONS, StageState.ACTIVE)
         }
 
-        val overview = heuristics.overview(skills, localHotspots)
+        val overview = heuristics.overview(skills)
         val enrichmentRequest = InsightRequest(
             repository = "$owner/$name",
             role = settings.role,
@@ -163,6 +165,7 @@ class AnalysisEngine(
             entries = limitEntries(entries, sources.keys),
             usedLanguageModel = enrichment != null,
             readmeExcerpt = readme,
+            languageFiles = countLanguageFiles(entries),
             isPartial = snapshot.truncated,
             warnings = if (snapshot.truncated) {
                 listOf("Часть файлов пропущена из-за ограничения размера или недоступна на GitHub.")
@@ -177,34 +180,40 @@ class AnalysisEngine(
         return progress.current
     }
 
-    private suspend fun downloadSnapshot(owner: String, name: String, progress: Progress): RepositorySnapshot {
-        val repository = github.call { repository(owner, name) }
-        if (repository.isPrivate) {
+    private suspend fun downloadSnapshot(
+        owner: String, name: String, progress: Progress, source: RepositoryInfo?
+    ): RepositorySnapshot {
+        val pinned = source?.takeIf { it.commitSha != null && it.owner == owner && it.name == name }
+        val repository = if (pinned == null) github.call { repository(owner, name) } else null
+        if (repository?.isPrivate == true) {
             throw AnalysisFailure(AnalysisFailure.Code.NOT_ACCESSIBLE, "Поддерживаются только публичные репозитории")
         }
-        if (repository.sizeKb == 0L) {
+        if (repository?.sizeKb == 0L) {
             throw AnalysisFailure(AnalysisFailure.Code.EMPTY, "В репозитории нет кода для анализа")
         }
-        val branch = repository.defaultBranch
-        val commitSha = github.call { latestCommit(owner, name, branch) }
+        val branch = pinned?.branch ?: repository?.defaultBranch
+        val commitSha = pinned?.commitSha ?: github.call { latestCommit(owner, name, requireNotNull(branch)) }
         val shortSha = commitSha.take(7)
+        val cached = lastSnapshot?.takeIf { it.owner == owner && it.name == name && it.sha == commitSha }
         progress.update {
             it.copy(
                 progress = 6,
-                repository = it.repository.copy(
-                    name = repository.name,
+                repository = pinned ?: it.repository.copy(
+                    name = repository?.name ?: name,
                     branch = branch,
-                    pushedAt = repository.pushedAt?.toString(),
+                    pushedAt = repository?.pushedAt?.toString(),
                     commitSha = commitSha
                 )
-            ).withStage(AnalysisStep.SNAPSHOT, StageState.ACTIVE, "Скачиваем коммит $shortSha ветки $branch")
+            ).withStage(
+                AnalysisStep.SNAPSHOT, StageState.ACTIVE,
+                if (cached == null) "Загружаем коммит $shortSha" else "Используем коммит $shortSha из памяти"
+            )
         }
-        val cached = lastSnapshot?.takeIf { it.owner == owner && it.name == name && it.sha == commitSha }
         val snapshot = if (cached != null) {
             cached.snapshot
         } else {
             lastSnapshot = null
-            github.call { snapshot(owner, name, commitSha, limits, repository.sizeKb, progress::onBytesDownloaded) }.also {
+            github.call { snapshot(owner, name, commitSha, limits, repository?.sizeKb, progress::onBytesDownloaded) }.also {
                 currentCoroutineContext().ensureActive()
                 if (!it.truncated) lastSnapshot = CachedSnapshot(owner, name, commitSha, it)
             }
