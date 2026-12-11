@@ -3,9 +3,12 @@ package com.example.aicodescreening.storage
 import com.example.aicodescreening.model.AnswerMark
 import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.AnalysisSettings
+import com.example.aicodescreening.model.InterviewDecision
+import com.example.aicodescreening.model.InterviewReview
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.QuestionNote
 import com.example.aicodescreening.model.Roles
+import com.example.aicodescreening.model.summarizeAnswers
 import com.example.aicodescreening.preview.SampleData
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -55,6 +58,33 @@ class HistoryStoreTest {
         assertEquals(updatedNotes, store.load(analysis.id)?.notes)
         assertEquals(settings, store.load(analysis.id)?.launchSettings)
         assertEquals(1, directory.listFiles()?.size)
+    }
+
+    @Test
+    fun restoresAnswersAndManualReviewWithoutCountingExcludedOrUnassessedQuestions() {
+        val result = requireNotNull(SampleData.completed.result)
+        val questions = result.questions + result.questions.first().copy(id = "unassessed", number = 4)
+        val analysis = SampleData.completed.copy(result = result.copy(questions = questions))
+        val notes = mapOf(
+            questions[0].id to QuestionNote(
+                mark = AnswerMark.PARTIAL, text = "Объяснил таймаут", feedback = "Не проверил повтор"
+            ),
+            questions[1].id to QuestionNote(mark = AnswerMark.GOOD, excluded = true),
+            questions[2].id to QuestionNote(mark = AnswerMark.INCORRECT, text = "Предложил повторить запись без условий")
+        )
+        val review = InterviewReview(InterviewDecision.FOLLOW_UP, "Нужен пример теста повторной записи")
+        store.save(HistoryRecord(analysis, notes, interview = review))
+
+        val restored = requireNotNull(store.load(analysis.id))
+        val summary = summarizeAnswers(questions, restored.notes)
+        assertEquals(notes, restored.notes)
+        assertEquals(review, restored.interview)
+        assertEquals(questions.size - 1, summary.planned)
+        assertEquals(2, summary.assessed)
+        assertEquals(1, summary.points)
+        assertEquals(4, summary.maximumPoints)
+        assertEquals(InterviewDecision.FOLLOW_UP, store.list().single().decision)
+        assertEquals(2, store.list().single().assessedAnswers)
     }
 
     @Test

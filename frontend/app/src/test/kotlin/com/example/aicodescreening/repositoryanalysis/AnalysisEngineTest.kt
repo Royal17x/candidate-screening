@@ -194,6 +194,25 @@ class AnalysisEngineTest {
     }
 
     @Test
+    fun keyPlacesAndTheirQuestionsFollowSelectedRole() = runTest {
+        val frontendPath = "src/frontend/Orders.tsx"
+        val backendPath = "src/backend/Orders.kt"
+        val files = mapOf(
+            frontendPath to "function Orders() { const orders = useState([]); return <form />; }",
+            backendPath to "fun orders() = transaction { routing { get(\"/orders\") { call.respond(records) } } }"
+        )
+
+        val backend = analyze(files, Roles.BACKEND)
+        val frontend = analyze(files, Roles.FRONTEND)
+        val fullStack = analyze(files, Roles.FULL_STACK)
+        assertEquals(listOf(backendPath), backend.hotspots.map { it.path })
+        assertEquals(listOf(frontendPath), frontend.hotspots.map { it.path })
+        assertEquals(setOf(frontendPath, backendPath), fullStack.hotspots.map { it.path }.toSet())
+        assertEquals(1, backend.metrics.hotspots)
+        assertTrue(backend.questions.filter { it.hotspotId != null }.all { it.file == "Orders.kt" })
+    }
+
+    @Test
     fun hotspotSearchInspectsAll904KotlinFilesIncludingTheLastSource() = runTest {
         val files = (1..903).associate { "src/Source$it.kt" to "val number$it = $it" }
         val lastSource = "src/Service.kt"

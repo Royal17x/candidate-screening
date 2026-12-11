@@ -10,9 +10,12 @@ import android.text.TextPaint
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisResult
 import com.example.aicodescreening.model.AnswerMark
+import com.example.aicodescreening.model.InterviewDecision
+import com.example.aicodescreening.model.InterviewReview
 import com.example.aicodescreening.model.Hotspot
 import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.summarizeAnswers
 import com.example.aicodescreening.model.RepositoryInfo
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
@@ -31,11 +34,11 @@ class PdfReportWriter {
     private val pageHeight = 842
     private val margin = 48f
 
-    fun write(analysis: Analysis, notes: Map<String, QuestionNote>, output: OutputStream) {
+    fun write(analysis: Analysis, notes: Map<String, QuestionNote>, interview: InterviewReview, output: OutputStream) {
         val result = requireNotNull(analysis.result) { "Отчёт доступен только для завершённого анализа" }
         val document = PdfDocument()
         try {
-            writePages(document, analysis, result, notes)
+            writePages(document, analysis, result, notes, interview)
             document.writeTo(output)
         } finally {
             document.close()
@@ -46,13 +49,15 @@ class PdfReportWriter {
         document: PdfDocument,
         analysis: Analysis,
         result: AnalysisResult,
-        notes: Map<String, QuestionNote>
+        notes: Map<String, QuestionNote>,
+        interview: InterviewReview
     ) {
         val writer = PageFlow(document)
         try {
             writeHeader(writer, analysis, result.rubricVersion)
             writeSummary(writer, result)
             if (result.skillsAvailable) writeSkills(writer, result.skills, analysis.repository)
+            writeInterviewSummary(writer, result.questions, notes, interview)
             writeQuestions(writer, result.questions, notes)
             writeHotspots(writer, result.hotspots)
         } finally {
@@ -120,6 +125,27 @@ class PdfReportWriter {
         writer.space(8f)
     }
 
+    private fun writeInterviewSummary(
+        writer: PageFlow,
+        questions: List<Question>,
+        notes: Map<String, QuestionNote>,
+        interview: InterviewReview
+    ) {
+        val summary = summarizeAnswers(questions, notes)
+        if (summary.assessed == 0 && interview.decision == InterviewDecision.UNDECIDED && interview.rationale.isBlank()) return
+
+        writer.text("Сводка интервью", headingPaint, after = 4f)
+        if (summary.assessed > 0) {
+            writer.text("Оценено ${summary.assessed} из ${summary.planned} вопросов", bodyPaint)
+            writer.text("${summary.points} из ${summary.maximumPoints} баллов за оценённые ответы", bodyPaint)
+        }
+        if (interview.decision != InterviewDecision.UNDECIDED) {
+            writer.text("Вывод интервьюера — ${interview.decision.title}", bodyPaint)
+        }
+        if (interview.rationale.isNotBlank()) writer.text(interview.rationale, bodyPaint)
+        writer.space(8f)
+    }
+
     private fun writeQuestions(writer: PageFlow, questions: List<Question>, notes: Map<String, QuestionNote>) {
         writer.text("Вопросы для интервью", headingPaint, after = 4f)
         for (question in questions) {
@@ -132,7 +158,8 @@ class PdfReportWriter {
                 note?.mark?.takeIf { it != AnswerMark.NONE }?.let { "оценка: ${it.title.lowercase()}" }
             ).joinToString(" · ")
             writer.text(meta, mutedPaint, indent = 12f)
-            note?.text?.takeIf { it.isNotBlank() }?.let { writer.text("Заметка: $it", smallPaint, indent = 12f) }
+            note?.text?.takeIf { it.isNotBlank() }?.let { writer.text("Ответ — $it", smallPaint, indent = 12f) }
+            note?.feedback?.takeIf { it.isNotBlank() }?.let { writer.text("Обоснование — $it", smallPaint, indent = 12f) }
             writer.space(4f)
         }
         writer.space(8f)

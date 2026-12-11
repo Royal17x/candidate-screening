@@ -147,7 +147,7 @@ private fun AnalysisFactorsCard(factors: AnalysisFactors, onChange: (AnalysisFac
         )
         FactorRow(
             title = "Ключевые участки по роли",
-            caption = "Релевантность вакансии",
+            caption = "Расширенная подборка по выбранной должности",
             checked = factors.roleHotspots,
             onChange = { checked -> onChange(factors.copy(roleHotspots = checked)) }
         )

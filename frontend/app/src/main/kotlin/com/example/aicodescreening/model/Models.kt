@@ -111,11 +111,12 @@ data class SkillAssessment(
 
 /** Отметка интервьюера по ответу кандидата. */
 @Serializable
-enum class AnswerMark(val title: String) {
-    NONE("Не задан"),
-    GOOD("Ответил уверенно"),
-    PARTIAL("Частично"),
-    WEAK("Не ответил")
+enum class AnswerMark(val title: String, val description: String, val points: Int) {
+    NONE("Не оценён", "Вопрос ещё не оценён интервьюером.", 0),
+    GOOD("Убедительно", "Ответ корректен и обоснован на конкретном примере.", 2),
+    PARTIAL("Частично", "Подход в целом верный, но не хватает деталей или проверки.", 1),
+    INCORRECT("С ошибками", "Ключевой вывод неверен или объяснение противоречит коду.", 0),
+    WEAK("Не ответил", "Кандидат не предложил ответа на заданный вопрос.", 0)
 }
 
 /** Заметка к вопросу: отметка ответа, текст и исключение из плана интервью. */
@@ -123,7 +124,8 @@ enum class AnswerMark(val title: String) {
 data class QuestionNote(
     val mark: AnswerMark = AnswerMark.NONE,
     val text: String = "",
-    val excluded: Boolean = false
+    val excluded: Boolean = false,
+    val feedback: String = ""
 )
 
 @Serializable

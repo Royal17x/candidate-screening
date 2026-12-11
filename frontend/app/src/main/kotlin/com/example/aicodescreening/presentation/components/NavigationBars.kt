@@ -87,6 +87,7 @@ fun BottomNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
         Item(Tab.Analysis, "Анализ", R.drawable.ic_scan_search),
         Item(Tab.Places, "Места", R.drawable.ic_code_2),
         Item(Tab.Questions, "Вопросы", R.drawable.ic_message_square_text),
+        Item(Tab.Repositories, "История", R.drawable.ic_history),
         Item(Tab.Settings, "Настройки", R.drawable.ic_settings_2)
     )
     Row(

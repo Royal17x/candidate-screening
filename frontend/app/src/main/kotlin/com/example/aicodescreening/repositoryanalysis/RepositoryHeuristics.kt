@@ -26,6 +26,9 @@ internal class RepositoryHeuristics(
             "node_modules", "dist", "build", "out", "target", "vendor", ".next", ".nuxt", ".gradle",
             ".idea", "coverage", "__pycache__", ".venv", "venv", "pods", "generated", "third_party"
         )
+        private val nativeInterfaceTopics = setOf("compose", "mobile_ui", "desktop_ui")
+        private val webInterfaceExtensions = setOf("tsx", "jsx", "html", "css", "vue", "svelte")
+
         fun extension(path: String): String {
             val name = path.substringAfterLast('/')
             if (name.equals("dockerfile", ignoreCase = true)) return "dockerfile"
@@ -67,9 +70,14 @@ internal class RepositoryHeuristics(
     )
 
     fun score(metrics: FileMetrics): ScoredFile? {
+        if (!profile.includesPath(metrics.path)) return null
+        val isInterfaceFile = extension(metrics.path) in webInterfaceExtensions ||
+            metrics.topicHits.keys.any { it in nativeInterfaceTopics }
+        if (profile.key == "backend" && isInterfaceFile) return null
+
         val ranked = metrics.topicHits.entries
-            .filter { (key, _) -> factors.structure || key != "architecture" }
-            .mapNotNull { (key, hits) -> Topics.byKey(key)?.let { it to hits * profile.topicWeight(key) } }
+            .filter { (key, _) -> isRoleTopic(key) }
+            .mapNotNull { (key, hits) -> Topics.byKey(key)?.let { it to hits * profile.topicWeights.getValue(key) } }
             .sortedByDescending { it.second }
         val (topic, weightedHits) = ranked.firstOrNull() ?: return null
         if (weightedHits < 0.9) return null
@@ -86,7 +94,7 @@ internal class RepositoryHeuristics(
 
         val extensionMatch = 1.0
         val pathMatch = minOf(1.0, profile.pathHints.count { metrics.path.lowercase().contains(it) } / 2.0)
-        val topicMatch = profile.topicWeight(topic.key)
+        val topicMatch = profile.topicWeights.getValue(topic.key)
         val hitsFactor = minOf(1.0, weightedHits / 12.0)
         val relevance = (45 + 20 * extensionMatch + 10 * pathMatch + 12 * topicMatch + 12 * hitsFactor)
             .roundToInt()
@@ -125,12 +133,16 @@ internal class RepositoryHeuristics(
                 topics = (
                     listOf(file.topic.title) + file.metrics.topicHits.entries
                         .sortedByDescending { it.value }
+                        .filter { isRoleTopic(it.key) }
                         .mapNotNull { Topics.byKey(it.key)?.title }
                     ).distinct().take(3)
             )
         }.sortedByDescending { it.roleRelevance }
             .mapIndexed { index, hotspot -> hotspot.copy(id = "h${index + 1}") }
     }
+
+    private fun isRoleTopic(key: String): Boolean =
+        key in profile.topicWeights && (factors.structure || key != "architecture")
 
     private fun titleFor(topic: Topic, fileName: String): String {
         val base = fileName.substringBeforeLast('.')

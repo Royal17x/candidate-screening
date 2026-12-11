@@ -42,7 +42,6 @@ import com.example.aicodescreening.presentation.components.DrawableIcon
 import com.example.aicodescreening.presentation.components.EmptyState
 import com.example.aicodescreening.presentation.components.IconTile
 import com.example.aicodescreening.presentation.components.MetadataChip
-import com.example.aicodescreening.presentation.components.RoleChip
 import com.example.aicodescreening.presentation.components.appTextFieldColors
 import com.example.aicodescreening.presentation.components.complexityColors
 import com.example.aicodescreening.presentation.components.elevatedCard
@@ -60,7 +59,7 @@ import com.example.aicodescreening.presentation.theme.SecondaryContainer
 import com.example.aicodescreening.presentation.theme.SurfaceContainer
 import com.example.aicodescreening.preview.SampleData
 
-enum class PlacesFilter(val title: String) { ALL("Все"), ROLE("По роли"), COMPLEX("Сложные") }
+enum class PlacesFilter(val title: String) { ALL("Все по роли"), COMPLEX("Сложные") }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -138,7 +137,14 @@ fun PlacesScreen(
                 }
             }
             if (visible.isEmpty()) {
-                item { EmptyState(if (filter == PlacesFilter.COMPLEX) "Участков высокой сложности нет" else "Ничего не найдено") }
+                item {
+                    val notice = when {
+                        query.isNotBlank() -> "По запросу ничего не найдено"
+                        filter == PlacesFilter.COMPLEX -> "Участков высокой сложности нет"
+                        else -> "Для выбранной роли ключевые места не найдены"
+                    }
+                    EmptyState(notice)
+                }
             }
             items(visible, key = { it.id }) { hotspot ->
                 HotspotCard(hotspot) { onOpen(hotspot) }
@@ -205,30 +211,19 @@ private fun HotspotCard(hotspot: Hotspot, onClick: () -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val (container, content) = complexityColors(hotspot.complexity)
             MetadataChip("Сложность: ${hotspot.complexity.title}", container, content)
-            RoleChip("По роли: ${hotspot.roleRelevance}%")
         }
     }
 }
 
-private fun visibleHotspots(hotspots: List<Hotspot>, filter: PlacesFilter, query: String): List<Hotspot> {
-    val matches = hotspots.filter { hotspot ->
-        val matchesFilter = when (filter) {
-            PlacesFilter.ALL -> true
-            PlacesFilter.ROLE -> hotspot.roleRelevance >= 80
-            PlacesFilter.COMPLEX -> hotspot.complexity == Complexity.HIGH
-        }
+private fun visibleHotspots(hotspots: List<Hotspot>, filter: PlacesFilter, query: String): List<Hotspot> =
+    hotspots.filter { hotspot ->
+        val matchesFilter = filter == PlacesFilter.ALL || hotspot.complexity == Complexity.HIGH
         val matchesSearch = query.isBlank() ||
             hotspot.title.contains(query, ignoreCase = true) ||
             hotspot.path.contains(query, ignoreCase = true) ||
             hotspot.description.contains(query, ignoreCase = true)
         matchesFilter && matchesSearch
     }
-    return if (filter == PlacesFilter.ROLE) {
-        matches.sortedByDescending { it.roleRelevance }
-    } else {
-        matches
-    }
-}
 
 @Preview(widthDp = 412, heightDp = 915)
 @Composable

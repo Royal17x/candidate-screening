@@ -99,7 +99,7 @@ internal object FileInspector {
     fun codeWindow(content: String, topic: Topic, size: Int = 15): Pair<Int, List<CodeLine>> {
         val lines = sourceLines(content)
         if (lines.isEmpty()) return 1 to emptyList()
-        val matches = BooleanArray(lines.size) { topic.keywords.containsMatchIn(lines[it]) }
+        val matches = BooleanArray(lines.size) { !isComment(lines[it]) && topic.keywords.containsMatchIn(lines[it]) }
         val windowSize = minOf(size, lines.size)
         val firstMatch = bestWindowStart(matches, windowSize)
         val start = moveToNearbyFunction(lines, firstMatch)
@@ -107,8 +107,7 @@ internal object FileInspector {
 
         var highlightedLines = 0
         val snippet = codeSnippet(lines, start until end) { index ->
-            val isComment = isComment(lines[index])
-            val shouldHighlight = matches[index] && !isComment && highlightedLines < 3
+            val shouldHighlight = matches[index] && highlightedLines < 3
             if (shouldHighlight) highlightedLines++
             shouldHighlight
         }

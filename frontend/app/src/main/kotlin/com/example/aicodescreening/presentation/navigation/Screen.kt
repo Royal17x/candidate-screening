@@ -12,6 +12,7 @@ sealed interface Screen {
     data class Detail(val hotspotId: String) : Screen
     data class RelationshipSource(val hotspotId: String, val target: Boolean) : Screen
     data object Questions : Screen
+    data object InterviewSummary : Screen
     data object Structure : Screen
     data object Settings : Screen
     data object GigaChat : Screen
@@ -20,12 +21,13 @@ sealed interface Screen {
     data object History : Screen
 }
 
-enum class Tab { Analysis, Places, Questions, Settings }
+enum class Tab { Analysis, Places, Questions, Repositories, Settings }
 
 internal fun Screen.selectedTab(): Tab? = when (this) {
     Screen.Result, Screen.Skills, is Screen.SkillDetail -> Tab.Analysis
     Screen.Places, is Screen.Detail, is Screen.RelationshipSource, Screen.Structure -> Tab.Places
-    Screen.Questions -> Tab.Questions
+    Screen.Questions, Screen.InterviewSummary -> Tab.Questions
+    Screen.History -> Tab.Repositories
     Screen.Settings, Screen.GigaChat -> Tab.Settings
     else -> null
 }

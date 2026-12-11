@@ -145,11 +145,17 @@ class ServerAnalysisEngineTest {
                 {
                   "commitSha":"abc123","branch":"main","rubricVersion":"1","summary":"Один файл.",
                   "fileCount":1,"inspectedFileCount":1,"technologies":[{"name":"Kotlin"}],
-                  "keyPlaces":[{"id":"place","title":"Состояние","topic":"STATE","ruleId":"STATE-01",
-                    "relevanceScore":80,"complexity":"LOW","evidence":$evidence,
-                    "targetEvidence":{"path":"src/State #2.kt","fromLine":11,"toLine":12,"lines":["class State {","}"]}}],
-                  "questions":[{"id":"question","text":"Как меняется состояние?","topic":"STATE",
-                    "keyPlaceId":"place","evidence":$evidence}],
+                  "keyPlaces":[
+                    {"id":"place","title":"Связь компонентов","topic":"STRUCTURE","ruleId":"STRUCTURE-01",
+                      "relevanceScore":80,"complexity":"LOW","evidence":$evidence,
+                      "targetEvidence":{"path":"src/State #2.kt","fromLine":11,"toLine":12,"lines":["class State {","}"]}},
+                    {"id":"ui","title":"Состояние интерфейса","topic":"STATE","ruleId":"STATE-01",
+                      "relevanceScore":80,"complexity":"LOW","evidence":$evidence}
+                  ],
+                  "questions":[
+                    {"id":"question","text":"Как связаны компоненты?","topic":"STRUCTURE","keyPlaceId":"place","evidence":$evidence},
+                    {"id":"ui-question","text":"Как обновляется экран?","topic":"STATE","keyPlaceId":"ui","evidence":$evidence}
+                  ],
                   "aiSignals":[],"components":{"aiEnrichment":"DISABLED"},"warnings":[]
                 }
             """.trimIndent()

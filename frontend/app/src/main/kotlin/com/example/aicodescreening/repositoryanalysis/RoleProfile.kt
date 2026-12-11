@@ -11,9 +11,19 @@ internal data class RoleProfile(
     val pathHints: List<String>,
     val topicWeights: Map<String, Double>
 ) {
-    fun topicWeight(topicKey: String): Double = topicWeights[topicKey] ?: 0.5
+    fun includesPath(path: String): Boolean {
+        val directories = path.substringBeforeLast('/', "").lowercase().split('/')
+        return when (key) {
+            "backend" -> directories.none { it in uiDirectories }
+            "frontend" -> directories.none { it in serverDirectories }
+            else -> true
+        }
+    }
 
     companion object {
+        private val uiDirectories = setOf("frontend", "ui", "presentation", "screens", "mobile", "desktop")
+        private val serverDirectories = setOf("backend", "server", "migrations", "database")
+
         private val android = RoleProfile(
             key = "android",
             title = "Мобильная разработка",
@@ -48,21 +58,28 @@ internal data class RoleProfile(
             key = "frontend",
             title = "Frontend",
             pathHints = listOf("component", "pages", "views", "hooks", "store", "frontend", "web"),
-            topicWeights = mapOf("web_ui" to 1.0, "network" to 0.9, "architecture" to 0.8, "testing" to 0.9)
+            topicWeights = mapOf(
+                "web_ui" to 1.0, "network" to 0.9, "architecture" to 0.8, "testing" to 0.9, "errors" to 0.8
+            )
         )
 
         private val fullStack = RoleProfile(
             key = "full_stack",
             title = "Full-stack",
             pathHints = listOf("client", "server", "frontend", "backend", "api", "schema", "routes", "components"),
-            topicWeights = mapOf("web_ui" to 1.0, "rpc" to 0.9, "network" to 1.0, "database" to 0.9, "testing" to 0.9)
+            topicWeights = mapOf(
+                "web_ui" to 1.0, "rpc" to 0.9, "network" to 1.0, "database" to 0.9, "testing" to 0.9,
+                "architecture" to 0.9, "errors" to 0.9, "security" to 0.9, "coroutines" to 0.8, "flow" to 0.8
+            )
         )
 
         private val desktop = RoleProfile(
             key = "desktop",
             title = "Десктопная разработка",
             pathHints = listOf("window", "dialog", "ui", "viewmodel", "desktop", "storage"),
-            topicWeights = mapOf("desktop_ui" to 1.0, "architecture" to 0.9, "errors" to 0.9, "testing" to 0.8)
+            topicWeights = mapOf(
+                "desktop_ui" to 1.0, "architecture" to 0.9, "errors" to 0.9, "testing" to 0.8, "database" to 0.8
+            )
         )
 
         fun from(role: String): RoleProfile {

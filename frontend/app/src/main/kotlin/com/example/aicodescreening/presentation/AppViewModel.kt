@@ -14,6 +14,7 @@ import com.example.aicodescreening.backend.ServerAnalysisEngine
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
+import com.example.aicodescreening.model.InterviewReview
 import com.example.aicodescreening.model.QuestionNote
 import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.model.ThemeMode
@@ -91,6 +92,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var history by mutableStateOf<List<HistoryItem>>(emptyList())
         private set
+    var interview by mutableStateOf(InterviewReview())
+        private set
 
     /** Как открыть «Ключевые места»: с фильтром и/или сразу с поиском. */
     var placesFilter by mutableStateOf(PlacesFilter.ALL)
@@ -100,6 +103,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val currentScreen: Screen get() = backStack.last()
     val canGoBack: Boolean get() = backStack.size > 1
+    val showReportTabs: Boolean get() = Screen.Result in backStack
 
     // ---------- Навигация ----------
 
@@ -124,8 +128,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             Tab.Analysis -> base
             Tab.Places -> base + Screen.Places
             Tab.Questions -> base + Screen.Questions
+            Tab.Repositories -> {
+                val historyIndex = backStack.indexOf(Screen.History)
+                if (historyIndex >= 0) backStack.take(historyIndex + 1) else base + Screen.History
+            }
             Tab.Settings -> base + Screen.Settings
         }
+        if (tab == Tab.Repositories) refreshHistory()
     }
 
     fun openPlaces(filter: PlacesFilter = PlacesFilter.ALL, search: Boolean = false) {
@@ -223,6 +232,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         analysis = runningAnalysis(owner, name, requestedSettings)
         analysisLaunchSettings = requestedSettings
         notes = emptyMap()
+        interview = InterviewReview()
         backStack = beforeAnalysisScreens() + Screen.Progress
         analysisJob = viewModelScope.launch {
             runAnalysis(owner, name, requestedSettings, startedAt)
@@ -270,14 +280,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persist()
     }
 
+    fun updateInterview(review: InterviewReview) {
+        interview = review
+        persist()
+    }
+
     fun openHistory() {
         navigate(Screen.History)
         refreshHistory()
     }
 
-    fun openFromHistory(item: HistoryItem) {
+    fun openFromHistory(item: HistoryItem, showAnswers: Boolean = false) {
         viewModelScope.launch {
-            val record = withContext(Dispatchers.IO) { historyStore.load(item.id) }
+            val record = saveLock.withLock { withContext(Dispatchers.IO) { historyStore.load(item.id) } }
+            if (currentScreen != Screen.History) return@launch
             if (record?.analysis?.result == null) {
                 message = "Не удалось открыть отчёт"
                 refreshHistory()
@@ -287,13 +303,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             analysis = record.analysis
             analysisLaunchSettings = record.launchSettings
             notes = record.notes
-            backStack = backStack.takeWhile { it != Screen.History && it != Screen.Result } + Screen.Result
+            interview = record.interview
+            val parent = backStack.takeWhile { it != Screen.History && it != Screen.Result } + Screen.History
+            val report = parent + Screen.Result
+            backStack = if (showAnswers) report + Screen.Questions else report
         }
     }
 
     fun repeatFromHistory(item: HistoryItem) {
         viewModelScope.launch {
-            val record = withContext(Dispatchers.IO) { historyStore.load(item.id) }
+            val record = saveLock.withLock { withContext(Dispatchers.IO) { historyStore.load(item.id) } }
             if (currentScreen != Screen.History) return@launch
             if (record == null) {
                 message = "Не удалось загрузить настройки анализа."
@@ -319,7 +338,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteHistory(item: HistoryItem) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { historyStore.delete(item.id) }
+            val removed = saveLock.withLock { withContext(Dispatchers.IO) { historyStore.delete(item.id) } }
+            if (!removed) {
+                message = "Не удалось удалить отчёт"
+                refreshHistory()
+                return@launch
+            }
+            if (analysis?.id == item.id) {
+                analysis = null
+                analysisLaunchSettings = null
+                notes = emptyMap()
+                interview = InterviewReview()
+                backStack = backStack.takeWhile { it != Screen.Result && it != Screen.History } + Screen.History
+            }
             message = "Отчёт удалён"
             refreshHistory()
         }
@@ -329,13 +360,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun exportPdf(uri: Uri) {
         val current = analysis?.takeIf { it.result != null } ?: return
         val currentNotes = notes
+        val currentInterview = interview
         viewModelScope.launch {
             message = try {
                 withContext(Dispatchers.IO) {
                     val stream = requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri)) {
                         "Файл недоступен для записи"
                     }
-                    stream.use { PdfReportWriter().write(current, currentNotes, it) }
+                    stream.use { PdfReportWriter().write(current, currentNotes, currentInterview, it) }
                 }
                 "PDF сохранён"
             } catch (e: CancellationException) {
@@ -354,16 +386,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshHistory() {
         viewModelScope.launch {
-            history = withContext(Dispatchers.IO) { historyStore.list() }
+            history = saveLock.withLock { withContext(Dispatchers.IO) { historyStore.list() } }
         }
     }
 
     private fun persist() {
         val current = analysis?.takeIf { it.result != null } ?: return
-        val record = HistoryRecord(current, notes, analysisLaunchSettings)
-        viewModelScope.launch(Dispatchers.IO) {
+        val record = HistoryRecord(current, notes, analysisLaunchSettings, interview)
+        viewModelScope.launch {
             // Сохранения идут по очереди, чтобы быстрые правки заметок не перезаписали друг друга.
-            saveLock.withLock { runCatching { historyStore.save(record) } }
+            val saved = saveLock.withLock { withContext(Dispatchers.IO) { runCatching { historyStore.save(record) } } }
+            if (saved.isFailure && analysis?.id == current.id) message = "Не удалось сохранить изменения интервью"
         }
     }
 

@@ -80,7 +80,7 @@ fun NewAnalysisScreen(
             title = "Новый анализ",
             onBack = onBack,
             actionIcon = R.drawable.ic_history,
-            actionDescription = "История анализов",
+            actionDescription = "Проанализированные репозитории",
             onAction = onHistory
         )
         Column(

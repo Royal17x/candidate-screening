@@ -29,6 +29,7 @@ import com.example.aicodescreening.presentation.screens.AboutScreen
 import com.example.aicodescreening.presentation.screens.DetailScreen
 import com.example.aicodescreening.presentation.screens.GigaChatScreen
 import com.example.aicodescreening.presentation.screens.HistoryScreen
+import com.example.aicodescreening.presentation.screens.InterviewSummaryScreen
 import com.example.aicodescreening.presentation.screens.NewAnalysisScreen
 import com.example.aicodescreening.presentation.screens.OnboardingScreen
 import com.example.aicodescreening.presentation.screens.PlacesFilter
@@ -57,7 +58,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     BackHandler(enabled = vm.canGoBack) { vm.back() }
 
     val screen = vm.currentScreen
-    val selectedTab = screen.selectedTab()?.takeIf { vm.analysis?.result != null }
+    val selectedTab = screen.selectedTab()?.takeIf { vm.showReportTabs && vm.analysis?.result != null }
 
     Box(
         Modifier
@@ -173,7 +174,21 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
                 onNoteChange = vm::updateNote,
                 onBack = back,
                 onOpenHotspot = { vm.navigate(Screen.Detail(it)) },
-                onCopied = vm::showMessage
+                onCopied = vm::showMessage,
+                onSummary = { vm.navigate(Screen.InterviewSummary) }
+            )
+        }
+
+        Screen.InterviewSummary -> if (analysis?.result != null) {
+            InterviewSummaryScreen(
+                analysis = analysis,
+                notes = vm.notes,
+                review = vm.interview,
+                onBack = back,
+                onSave = { review ->
+                    vm.updateInterview(review)
+                    back()
+                }
             )
         }
 
@@ -203,7 +218,8 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         Screen.History -> HistoryScreen(
             items = vm.history,
             onBack = back,
-            onOpen = vm::openFromHistory,
+            onOpen = { vm.openFromHistory(it) },
+            onAnswers = { vm.openFromHistory(it, showAnswers = true) },
             onDelete = vm::deleteHistory,
             onRepeat = vm::repeatFromHistory
         )
