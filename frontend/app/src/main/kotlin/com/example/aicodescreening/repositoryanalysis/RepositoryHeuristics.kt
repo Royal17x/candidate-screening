@@ -2,13 +2,15 @@ package com.example.aicodescreening.repositoryanalysis
 
 import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.Complexity
-import com.example.aicodescreening.model.Entry
 import com.example.aicodescreening.model.Hotspot
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.SourceLanguage
 import com.example.aicodescreening.model.Signal
+import com.example.aicodescreening.model.SkillAssessment
+import com.example.aicodescreening.model.SkillStatus
 import com.example.aicodescreening.model.Tone
+import com.example.aicodescreening.repositoryanalysis.skills.CodeQualityRubric
 import kotlin.math.roundToInt
 
 /** Эвристический анализ репозитория без внешних сервисов. */
@@ -24,11 +26,8 @@ internal class RepositoryHeuristics(
             "node_modules", "dist", "build", "out", "target", "vendor", ".next", ".nuxt", ".gradle",
             ".idea", "coverage", "__pycache__", ".venv", "venv", "pods", "generated", "third_party"
         )
-        private val layerNames = setOf(
-            "domain", "data", "ui", "presentation", "features", "feature", "core", "shared", "services",
-            "service", "controllers", "repositories", "repository", "usecases", "infrastructure",
-            "application", "components", "hooks", "store", "api", "modules", "lib", "utils", "di"
-        )
+        private val nativeInterfaceTopics = setOf("compose", "mobile_ui", "desktop_ui")
+        private val webInterfaceExtensions = setOf("tsx", "jsx", "html", "css", "vue", "svelte")
 
         fun extension(path: String): String {
             val name = path.substringAfterLast('/')
@@ -71,8 +70,14 @@ internal class RepositoryHeuristics(
     )
 
     fun score(metrics: FileMetrics): ScoredFile? {
+        if (!profile.includesPath(metrics.path)) return null
+        val isInterfaceFile = extension(metrics.path) in webInterfaceExtensions ||
+            metrics.topicHits.keys.any { it in nativeInterfaceTopics }
+        if (profile.key == "backend" && isInterfaceFile) return null
+
         val ranked = metrics.topicHits.entries
-            .mapNotNull { (key, hits) -> Topics.byKey(key)?.let { it to hits * profile.topicWeight(key) } }
+            .filter { (key, _) -> isRoleTopic(key) }
+            .mapNotNull { (key, hits) -> Topics.byKey(key)?.let { it to hits * profile.topicWeights.getValue(key) } }
             .sortedByDescending { it.second }
         val (topic, weightedHits) = ranked.firstOrNull() ?: return null
         if (weightedHits < 0.9) return null
@@ -89,7 +94,7 @@ internal class RepositoryHeuristics(
 
         val extensionMatch = 1.0
         val pathMatch = minOf(1.0, profile.pathHints.count { metrics.path.lowercase().contains(it) } / 2.0)
-        val topicMatch = profile.topicWeight(topic.key)
+        val topicMatch = profile.topicWeights.getValue(topic.key)
         val hitsFactor = minOf(1.0, weightedHits / 12.0)
         val relevance = (45 + 20 * extensionMatch + 10 * pathMatch + 12 * topicMatch + 12 * hitsFactor)
             .roundToInt()
@@ -128,12 +133,16 @@ internal class RepositoryHeuristics(
                 topics = (
                     listOf(file.topic.title) + file.metrics.topicHits.entries
                         .sortedByDescending { it.value }
+                        .filter { isRoleTopic(it.key) }
                         .mapNotNull { Topics.byKey(it.key)?.title }
                     ).distinct().take(3)
             )
         }.sortedByDescending { it.roleRelevance }
             .mapIndexed { index, hotspot -> hotspot.copy(id = "h${index + 1}") }
     }
+
+    private fun isRoleTopic(key: String): Boolean =
+        key in profile.topicWeights && (factors.structure || key != "architecture")
 
     private fun titleFor(topic: Topic, fileName: String): String {
         val base = fileName.substringBeforeLast('.')
@@ -190,114 +199,47 @@ internal class RepositoryHeuristics(
         val signals: List<Signal>
     )
 
-    fun overview(
-        entries: List<Entry>,
-        technologies: List<String>,
-        hotspots: List<Hotspot>,
-        readme: String?
-    ): Overview {
-        val files = entries.filter { !it.isDirectory }
-        val codeFiles = files.filter { isCodeFile(it.path) }
-        val testFiles = codeFiles.filter { isTestFile(it.path) }
-        val testRatio = if (codeFiles.isEmpty()) 0.0 else testFiles.size.toDouble() / codeFiles.size
-        val directories = entries.filter { it.isDirectory }.map { it.path.substringAfterLast('/').lowercase() }.toSet()
-        val layers = directories.count { it in layerNames }
-        val hasCi = files.any { it.path.startsWith(".github/workflows/") || it.path.endsWith(".gitlab-ci.yml") }
-        val hasDocker = files.any { extension(it.path) == "dockerfile" || it.path.contains("docker-compose") }
-        val hasReadme = readme != null && readme.length > 200
-
-        val strengths = ArrayList<String>()
-        val weaknesses = ArrayList<String>()
-        val signals = ArrayList<Signal>()
-
-        val architectureStrong = layers >= 3
-        if (factors.structure) {
-            if (architectureStrong) {
-                strengths += "модульная структура с понятными слоями"
-                signals += Signal("Архитектура: сильная", Tone.POSITIVE)
-            } else if (layers >= 1) {
-                signals += Signal("Архитектура: базовая", Tone.NEUTRAL)
-            } else {
-                weaknesses += "нет явного разделения на слои"
-                signals += Signal("Архитектура: слабая", Tone.WARNING)
-            }
+    fun overview(skills: List<SkillAssessment>): Overview {
+        val qualitySkills = CodeQualityRubric.skills.map { rule -> skills.first { it.id == rule.id } }
+        val confirmed = qualitySkills.count { it.status == SkillStatus.CONFIRMED }
+        val found = qualitySkills.count { it.status != SkillStatus.INSUFFICIENT }
+        val requiredConfirmed = when (level) {
+            Level.JUNIOR -> 0
+            Level.MIDDLE -> 2
+            Level.SENIOR -> 3
         }
-
-        when {
-            testFiles.isEmpty() -> {
-                weaknesses += "нет автотестов"
-                signals += Signal("Тесты: нет", Tone.WARNING)
-            }
-            testRatio < 0.15 -> {
-                signals += Signal("Тестовых файлов: мало", Tone.WARNING)
-            }
-            else -> {
-                strengths += "заметная доля автотестов"
-                signals += Signal("Тесты: хорошо", Tone.POSITIVE)
-            }
-        }
-        if (hasCi) strengths += "настроен CI" else if (level != Level.JUNIOR) weaknesses += "нет CI"
-        if (hasDocker) strengths += "есть контейнеризация"
-        if (!hasReadme) weaknesses += "README не описывает проект"
-
-        // Оценка зрелости проекта относительно ожиданий уровня.
-        var maturity = 0
-        if (architectureStrong) maturity += 2 else if (layers >= 1) maturity += 1
-        if (testFiles.isNotEmpty()) maturity += 1
-        if (testRatio >= 0.15) maturity += 1
-        if (hasCi) maturity += 1
-        if (hasReadme) maturity += 1
-        if (hotspots.count { it.complexity == Complexity.HIGH } >= 2) maturity += 1
-        if (codeFiles.size >= 40) maturity += 1
-        val expected = when (level) {
-            Level.JUNIOR -> 3
-            Level.MIDDLE -> 5
-            Level.SENIOR -> 7
-        }
-        val fit = when {
-            maturity >= expected -> "высокое"
-            maturity >= expected - 2 -> "частичное"
-            else -> "низкое"
+        val (fit, fitTone) = when {
+            found == 0 -> "недостаточно данных" to Tone.NEUTRAL
+            found == qualitySkills.size && confirmed >= requiredConfirmed -> "высокое" to Tone.POSITIVE
+            else -> "частичное" to Tone.NEUTRAL
         }
         val levelFit = "Соответствие уровню ${level.title}: $fit"
-        signals.add(
-            0,
-            Signal(
-                "${level.title}: $fit",
-                when (fit) {
-                    "высокое" -> Tone.POSITIVE
-                    "частичное" -> Tone.NEUTRAL
-                    else -> Tone.WARNING
-                }
-            )
-        )
-
-        val first = buildString {
-            if (strengths.isNotEmpty()) {
-                append(strengths.take(2).joinToString(" и ").replaceFirstChar { it.uppercase() })
-                append(". ")
+        val signals = listOf(Signal("${level.title}: $fit", fitTone)) + qualitySkills.map { skill ->
+            val tone = when (skill.status) {
+                SkillStatus.CONFIRMED -> Tone.POSITIVE
+                SkillStatus.DISCUSS, SkillStatus.INSUFFICIENT -> Tone.NEUTRAL
             }
-            if (weaknesses.isNotEmpty()) {
-                append("Слабые места: ")
-                append(weaknesses.take(2).joinToString(", "))
-                append(". ")
-            }
+            Signal("${skill.title}: ${skill.status.title.lowercase()}", tone)
         }
-        val focus = hotspots
-            .take(3)
-            .map { it.title.replaceFirstChar { c -> c.lowercase() } }
-            .distinct()
-        val second = if (focus.isEmpty()) {
-            "Ключевых участков для интервью найдено немного — стоит обсудить общий подход кандидата."
-        } else {
-            "На интервью стоит проверить: ${focus.joinToString(", ")}."
+        val strengths = qualitySkills.filter { it.status == SkillStatus.CONFIRMED }.map { skill ->
+            "${skill.title} — ${skill.evidence.joinToString(", ") { it.criterion.lowercase() }}"
+        }
+        val weaknesses = CodeQualityRubric.skills.zip(qualitySkills).mapNotNull { (rule, skill) ->
+            if (skill.status == SkillStatus.CONFIRMED) return@mapNotNull null
+            val observed = skill.evidence.map { it.criterion }.toSet()
+            val missing = rule.criteria.filterNot { it.title in observed }.joinToString(", ") { "«${it.title.lowercase()}»" }
+            "${skill.title} — стоит обсудить $missing."
+        }
+        val qualitySummary = when (found) {
+            0 -> "В прочитанном коде недостаточно сведений об архитектуре, обработке ошибок и тестах."
+            else -> "По исходникам подтверждено $confirmed из ${qualitySkills.size} направлений."
         }
         return Overview(
-            summary = (first + second).trim(),
+            summary = qualitySummary,
             levelFit = levelFit,
             strengths = strengths,
             weaknesses = weaknesses,
-            signals = signals.take(4)
+            signals = signals
         )
     }
 }

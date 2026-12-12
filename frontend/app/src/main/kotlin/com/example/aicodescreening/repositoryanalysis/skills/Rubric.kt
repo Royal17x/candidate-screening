@@ -56,57 +56,6 @@ private object CommonSkills {
         ),
         fallbackQuestion = "В проекте нет примеров корутин. Как бы вы организовали загрузку данных с отменой при уходе с экрана?"
     )
-
-    val errors = SkillRule(
-        id = "errors",
-        title = "Обработка ошибок",
-        description = "Типизированные результаты, перехват исключений, отмена.",
-        criteria = listOf(
-            Criterion(
-                "Типизированный результат или ошибка",
-                rx("""\bsealed\s+(interface|class)\s+\w*(Result|Error|Failure|State)\b|\bResult<"""),
-                "Ошибки выражены в типах, а не только исключениями.",
-                "Почему ошибки в {file} представлены именно так? Как UI узнаёт о каждом варианте?"
-            ),
-            Criterion(
-                "Перехват исключений вокруг ввода-вывода",
-                rx("""catch\s*\(\s*\w+\s*:\s*\w*(Exception|Throwable)\b|\brunCatching\s*\{"""),
-                "Сбои внешних источников перехватываются и обрабатываются.",
-                "Какие исключения перехватываются в {file}? Не перехватывается ли случайно CancellationException?"
-            )
-        ),
-        fallbackQuestion = "В проекте не найдена явная обработка ошибок. Как вы сообщаете пользователю о сбое сети?"
-    )
-
-    val testing = SkillRule(
-        id = "testing",
-        title = "Тестирование",
-        description = "Автотесты, тесты корутин, подмена зависимостей.",
-        criteria = listOf(
-            Criterion(
-                "Есть unit-тесты",
-                rx("""@Test\b"""),
-                "В проекте есть автотесты.",
-                "Что проверяет тест в {file} и какой случай в нём не покрыт?",
-                testsOnly = true
-            ),
-            Criterion(
-                "Тестируются корутины",
-                rx("""\brunTest\s*\{|\brunBlocking\s*\{|StandardTestDispatcher|UnconfinedTestDispatcher"""),
-                "Асинхронный код проверяется в управляемом тестовом окружении.",
-                "Как в {file} контролируется время и диспетчеры в тестах корутин?",
-                testsOnly = true
-            ),
-            Criterion(
-                "Подмена зависимостей",
-                rx("""\bmockk\b|\bcoEvery\b|\bMockito\b|\bclass\s+Fake\w+"""),
-                "Зависимости изолируются моками или фейками.",
-                "Почему в {file} выбраны моки (или фейки) для этих зависимостей?",
-                testsOnly = true
-            )
-        ),
-        fallbackQuestion = "В проекте нет автотестов. Какие части этого проекта вы бы покрыли тестами в первую очередь и почему?"
-    )
 }
 
 internal object Rubrics {
@@ -167,32 +116,6 @@ internal object Rubrics {
                 fallbackQuestion = "В проекте нет Compose. Чем Compose отличается от XML-разметки с точки зрения состояния?"
             ),
             SkillRule(
-                id = "architecture",
-                title = "Архитектура и DI",
-                description = "ViewModel, слои data/domain, внедрение зависимостей.",
-                criteria = listOf(
-                    Criterion(
-                        "ViewModel",
-                        rx(""":\s*(Android)?ViewModel\s*\("""),
-                        "Логика экрана вынесена из UI в ViewModel.",
-                        "Какие обязанности у ViewModel в {file}, а какие вы сознательно оставили вне её?"
-                    ),
-                    Criterion(
-                        "Абстракции слоя данных",
-                        rx("""\binterface\s+\w*(Repository|UseCase|DataSource|Gateway)\b"""),
-                        "Зависимости выражены через интерфейсы (принцип инверсии зависимостей).",
-                        "Зачем в {file} интерфейс? Что изменится, если появится вторая реализация?"
-                    ),
-                    Criterion(
-                        "Внедрение зависимостей",
-                        rx("""@Inject\b|@HiltViewModel\b|@Module\b|@Binds\b|\bkoinViewModel\b|\bmodule\s*\{"""),
-                        "Зависимости создаются контейнером, а не внутри классов.",
-                        "Как устроено внедрение зависимостей в {file}? Как подменить зависимость в тесте?"
-                    )
-                ),
-                fallbackQuestion = "В проекте не видно разделения на слои. Как бы вы разделили этот код на UI, domain и data?"
-            ),
-            SkillRule(
                 id = "network",
                 title = "Работа с сетью",
                 description = "HTTP-клиент, сериализация, обработка ответов.",
@@ -232,8 +155,6 @@ internal object Rubrics {
                 ),
                 fallbackQuestion = "В проекте нет локального хранения. Где бы вы хранили настройки пользователя и кэш данных?"
             ),
-            CommonSkills.errors,
-            CommonSkills.testing
         )
     )
 
@@ -288,26 +209,6 @@ internal object Rubrics {
                 fallbackQuestion = "В проекте нет работы с базой. Как бы вы обеспечили согласованность данных при параллельных запросах?"
             ),
             SkillRule(
-                id = "architecture",
-                title = "Архитектура и DI",
-                description = "Слои, интерфейсы, внедрение зависимостей.",
-                criteria = listOf(
-                    Criterion(
-                        "Абстракции слоёв",
-                        rx("""\binterface\s+\w*(Repository|Service|UseCase|Gateway|Port)\b"""),
-                        "Бизнес-логика отделена от инфраструктуры через интерфейсы.",
-                        "Зачем в {file} интерфейс? Что изменится при замене реализации?"
-                    ),
-                    Criterion(
-                        "Внедрение зависимостей",
-                        rx("""@Service\b|@Component\b|@Autowired\b|\bmodule\s*\{|@Inject\b"""),
-                        "Зависимости собираются контейнером или в одной точке сборки.",
-                        "Где в проекте собираются зависимости для {file}?"
-                    )
-                ),
-                fallbackQuestion = "В проекте не видно слоёв. Как бы вы отделили бизнес-логику от HTTP и базы данных?"
-            ),
-            SkillRule(
                 id = "security",
                 title = "Безопасность",
                 description = "Аутентификация, авторизация, хранение секретов.",
@@ -327,8 +228,6 @@ internal object Rubrics {
                 ),
                 fallbackQuestion = "В проекте нет аутентификации. Как бы вы защитили этот API?"
             ),
-            CommonSkills.errors,
-            CommonSkills.testing
         )
     )
 
@@ -370,28 +269,6 @@ internal object Rubrics {
                 ),
                 fallbackQuestion = "В проекте нет сетевого слоя. Как бы вы организовали общий сетевой код для Android и iOS?"
             ),
-            SkillRule(
-                id = "architecture",
-                title = "Архитектура и DI",
-                description = "Слои, интерфейсы, внедрение зависимостей.",
-                criteria = listOf(
-                    Criterion(
-                        "Абстракции слоя данных",
-                        rx("""\binterface\s+\w*(Repository|UseCase|DataSource)\b"""),
-                        "Зависимости выражены через интерфейсы.",
-                        "Зачем в {file} интерфейс? Как это помогает на разных платформах?"
-                    ),
-                    Criterion(
-                        "Внедрение зависимостей",
-                        rx("""\bmodule\s*\{|\bsingleOf\b|\bfactoryOf\b|@Inject\b"""),
-                        "Зависимости собираются контейнером.",
-                        "Как в {file} собираются зависимости для каждой платформы?"
-                    )
-                ),
-                fallbackQuestion = "В проекте не видно слоёв. Как бы вы разделили общий код на domain и data?"
-            ),
-            CommonSkills.errors,
-            CommonSkills.testing
         )
     )
 
@@ -399,20 +276,26 @@ internal object Rubrics {
         profile: RoleProfile,
         languages: List<SourceLanguage>,
         technologies: List<String>
-    ): Rubric = when (profile.key) {
-        "backend" -> when {
-            "kotlinx.rpc" in technologies -> ProjectRubrics.rpcBackend
-            languages.all { it == SourceLanguage.KOTLIN } -> backend
-            else -> ProjectRubrics.backend
+    ): Rubric {
+        val roleRubric = when (profile.key) {
+            "backend" -> when {
+                "kotlinx.rpc" in technologies -> ProjectRubrics.rpcBackend
+                languages.all { it == SourceLanguage.KOTLIN } -> backend
+                else -> ProjectRubrics.backend
+            }
+            "frontend" -> ProjectRubrics.frontend
+            "full_stack" -> ProjectRubrics.fullStack
+            "desktop" -> ProjectRubrics.desktop
+            "kmp" -> multiplatform
+            else -> when {
+                "Android" in technologies && SourceLanguage.KOTLIN in languages -> android
+                "Kotlin Multiplatform" in technologies -> multiplatform
+                else -> ProjectRubrics.mobile
+            }
         }
-        "frontend" -> ProjectRubrics.frontend
-        "full_stack" -> ProjectRubrics.fullStack
-        "desktop" -> ProjectRubrics.desktop
-        "kmp" -> multiplatform
-        else -> when {
-            "Android" in technologies && SourceLanguage.KOTLIN in languages -> android
-            "Kotlin Multiplatform" in technologies -> multiplatform
-            else -> ProjectRubrics.mobile
-        }
+        return Rubric(
+            version = "${roleRubric.version}+${CodeQualityRubric.VERSION}",
+            skills = CodeQualityRubric.skills + roleRubric.skills
+        )
     }
 }

@@ -30,15 +30,21 @@ object Roles {
     const val FULL_STACK = "Full-stack-разработчик"
     const val BACKEND = "Backend-разработчик"
     const val FRONTEND = "Frontend-разработчик"
+    // Эти названия ещё встречаются в сохранённых отчётах.
     const val DESKTOP = "Разработчик десктопных приложений"
     const val MOBILE = "Мобильный разработчик"
-    val all = listOf(FULL_STACK, BACKEND, FRONTEND, DESKTOP, MOBILE)
-    const val default = MOBILE
+    val all = listOf(FULL_STACK, BACKEND, FRONTEND)
+    const val default = FULL_STACK
 
     fun fromSavedTitle(title: String?): String = when {
         title != null && title in all -> title
         title == "Kotlin Backend-разработчик" -> BACKEND
         else -> default
+    }
+
+    fun fromReportTitle(title: String): String = when (title) {
+        MOBILE, DESKTOP -> title
+        else -> fromSavedTitle(title)
     }
 
     fun supportsKotlinServer(role: String): Boolean = role == BACKEND || role == MOBILE
@@ -49,7 +55,6 @@ object Roles {
 data class AnalysisSettings(
     val role: String = Roles.default,
     val level: Level = Level.MIDDLE,
-    val analyzeReadme: Boolean = true,
     val factors: AnalysisFactors = AnalysisFactors(),
     val useKotlinServer: Boolean = false,
     val useGigaChat: Boolean = false
@@ -111,11 +116,12 @@ data class SkillAssessment(
 
 /** Отметка интервьюера по ответу кандидата. */
 @Serializable
-enum class AnswerMark(val title: String) {
-    NONE("Не задан"),
-    GOOD("Ответил уверенно"),
-    PARTIAL("Частично"),
-    WEAK("Не ответил")
+enum class AnswerMark(val title: String, val description: String, val points: Int) {
+    NONE("Не оценён", "Вопрос ещё не оценён интервьюером.", 0),
+    GOOD("Убедительно", "Ответ корректен и обоснован на конкретном примере.", 2),
+    PARTIAL("Частично", "Подход в целом верный, но не хватает деталей или проверки.", 1),
+    INCORRECT("С ошибками", "Ключевой вывод неверен или объяснение противоречит коду.", 0),
+    WEAK("Не ответил", "Кандидат не предложил ответа на заданный вопрос.", 0)
 }
 
 /** Заметка к вопросу: отметка ответа, текст и исключение из плана интервью. */
@@ -123,7 +129,8 @@ enum class AnswerMark(val title: String) {
 data class QuestionNote(
     val mark: AnswerMark = AnswerMark.NONE,
     val text: String = "",
-    val excluded: Boolean = false
+    val excluded: Boolean = false,
+    val feedback: String = ""
 )
 
 @Serializable
@@ -189,6 +196,9 @@ data class Metrics(
 )
 
 @Serializable
+data class LanguageFiles(val name: String, val count: Int)
+
+@Serializable
 data class AnalysisResult(
     /** Версия рубрики навыков, по которой построена матрица (NFR-06). */
     val rubricVersion: String,
@@ -207,7 +217,9 @@ data class AnalysisResult(
     val usedLanguageModel: Boolean,
     val skillsAvailable: Boolean = true,
     val isPartial: Boolean = false,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val readmeExcerpt: String? = null,
+    val languageFiles: List<LanguageFiles>? = null
 )
 
 @Serializable

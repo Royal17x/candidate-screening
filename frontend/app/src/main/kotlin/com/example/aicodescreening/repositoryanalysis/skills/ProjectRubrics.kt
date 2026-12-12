@@ -4,28 +4,6 @@ import com.example.aicodescreening.repositoryanalysis.CodeSignals
 
 /** Критерии направлений, которые встречаются в проектах на разных языках. */
 internal object ProjectRubrics {
-    private val errorHandling = SkillRule(
-        "errors", "Обработка ошибок", "Обработка исключений и результатов внешних операций.",
-        listOf(
-            Criterion("Ошибки обрабатываются явно", CodeSignals.errors,
-                "Код содержит явную ветку обработки ошибки.", "Какие ошибки обрабатывает {file}? Какие передаёт вызывающему коду?")
-        ),
-        "Как вы обрабатываете сбой внешней операции и где сообщаете о нём?"
-    )
-
-    private val testing = SkillRule(
-        "testing", "Тестирование", "Автотесты и изоляция зависимостей.",
-        listOf(
-            Criterion("Автоматические проверки", CodeSignals.tests,
-                "В тестовом файле найдены объявления тестов или проверки.", "Какой сценарий проверяет {file} и что осталось за его пределами?",
-                testsOnly = true),
-            Criterion("Подготовка тестовой среды", CodeSignals.testIsolation,
-                "Тест использует признаки фикстур или подмены зависимостей.", "Почему для {file} нужна такая подготовка тестовой среды?",
-                testsOnly = true)
-        ),
-        "Какой пользовательский или серверный сценарий проекта вы бы покрыли тестом первым?"
-    )
-
     private val http = SkillRule(
         "http", "HTTP и контракты данных", "HTTP-операции и форматы обмена данными.",
         listOf(
@@ -97,10 +75,10 @@ internal object ProjectRubrics {
         "Как запустить долгую операцию из окна и сохранить отзывчивость интерфейса?"
     )
 
-    val backend = Rubric("backend-2.0", listOf(http, persistence, errorHandling, testing))
-    val rpcBackend = Rubric("backend-rpc-1.0", listOf(rpc, http, errorHandling, testing))
-    val frontend = Rubric("frontend-1.0", listOf(web, http, errorHandling, testing))
-    val fullStack = Rubric("full-stack-1.0", listOf(web, http, persistence, errorHandling, testing))
-    val desktop = Rubric("desktop-1.0", listOf(desktopUi, persistence, errorHandling, testing))
-    val mobile = Rubric("mobile-1.0", listOf(mobileUi, http, persistence, errorHandling, testing))
+    val backend = Rubric("backend-2.0", listOf(http, persistence))
+    val rpcBackend = Rubric("backend-rpc-1.0", listOf(rpc, http))
+    val frontend = Rubric("frontend-1.0", listOf(web, http))
+    val fullStack = Rubric("full-stack-1.0", listOf(web, http, persistence))
+    val desktop = Rubric("desktop-1.0", listOf(desktopUi, persistence))
+    val mobile = Rubric("mobile-1.0", listOf(mobileUi, http, persistence))
 }

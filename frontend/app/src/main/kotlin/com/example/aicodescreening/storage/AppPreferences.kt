@@ -35,7 +35,6 @@ class AppPreferences(context: Context) {
         get() = AnalysisSettings(
             role = Roles.fromSavedTitle(prefs.getString("role", null)),
             level = Level.entries.firstOrNull { it.name == prefs.getString("level", null) } ?: Level.MIDDLE,
-            analyzeReadme = prefs.getBoolean("readme", true),
             useGigaChat = useGigaChat,
             factors = AnalysisFactors(
                 structure = prefs.getBoolean("f_structure", true),
@@ -47,7 +46,6 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit {
             putString("role", value.role)
             putString("level", value.level.name)
-            putBoolean("readme", value.analyzeReadme)
             putBoolean("f_structure", value.factors.structure)
             putBoolean("f_tech", value.factors.technologies)
             putBoolean("f_hotspots", value.factors.roleHotspots)

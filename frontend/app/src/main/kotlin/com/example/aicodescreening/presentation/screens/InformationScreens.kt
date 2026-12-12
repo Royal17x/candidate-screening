@@ -3,8 +3,6 @@ package com.example.aicodescreening.presentation.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,20 +27,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import com.example.aicodescreening.BuildConfig
-import com.example.aicodescreening.model.ThemeMode
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.SectionHeading
-import com.example.aicodescreening.presentation.components.elevatedCard
 import com.example.aicodescreening.presentation.theme.Background
 import com.example.aicodescreening.presentation.theme.OnSurface
 import com.example.aicodescreening.presentation.theme.OnSurfaceVariant
 import com.example.aicodescreening.presentation.theme.Primary
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutScreen(
-    themeMode: ThemeMode,
-    onThemeChange: (ThemeMode) -> Unit,
     onPrivacy: () -> Unit,
     onTerms: () -> Unit,
     onBack: () -> Unit
@@ -54,21 +46,6 @@ fun AboutScreen(
         Column {
             DocumentLink("Политика конфиденциальности", BuildConfig.PRIVACY_POLICY_URL, onPrivacy)
             DocumentLink("Пользовательское соглашение", BuildConfig.TERMS_URL, onTerms)
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth().elevatedCard().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("Тема оформления", style = MaterialTheme.typography.titleMedium, color = OnSurface)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (mode in ThemeMode.entries) {
-                    FilterChip(
-                        selected = mode == themeMode,
-                        onClick = { onThemeChange(mode) },
-                        label = { Text(mode.title) }
-                    )
-                }
-            }
         }
     }
 }
@@ -111,8 +88,7 @@ fun PrivacyScreen(onBack: () -> Unit) {
             DocumentHeading("Дополнение отчёта через Anthropic")
             DocumentText(
                 "Если в сборке включено дополнение отчёта, Anthropic получает имя публичного репозитория, " +
-                    "роль и уровень, найденные технологии, черновое резюме, выбранные фрагменты кода " +
-                    "и выдержку из README, если выбран его анализ."
+                    "роль и уровень, найденные технологии, черновое резюме и выбранные фрагменты кода."
             )
         }
     }

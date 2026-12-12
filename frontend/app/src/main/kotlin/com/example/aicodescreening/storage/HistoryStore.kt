@@ -3,9 +3,12 @@ package com.example.aicodescreening.storage
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnswerMark
+import com.example.aicodescreening.model.InterviewDecision
+import com.example.aicodescreening.model.InterviewReview
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.QuestionNote
 import com.example.aicodescreening.model.SkillStatus
+import com.example.aicodescreening.model.summarizeAnswers
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -20,7 +23,8 @@ data class HistoryRecord(
     val analysis: Analysis,
     /** id вопроса → заметка. */
     val notes: Map<String, QuestionNote> = emptyMap(),
-    val launchSettings: AnalysisSettings? = null
+    val launchSettings: AnalysisSettings? = null,
+    val interview: InterviewReview = InterviewReview()
 )
 
 /** Краткая строка для экрана «История». */
@@ -34,7 +38,10 @@ data class HistoryItem(
     val createdAt: String,
     val confirmedSkills: Int,
     val totalSkills: Int,
-    val notesCount: Int
+    val notesCount: Int,
+    val assessedAnswers: Int = 0,
+    val plannedQuestions: Int = 0,
+    val decision: InterviewDecision = InterviewDecision.UNDECIDED
 )
 
 /**
@@ -66,8 +73,9 @@ class HistoryStore(private val directory: File, private val maxRecords: Int = 50
         val analysis = record.analysis
         val repository = analysis.repository
         val skills = analysis.result?.skills.orEmpty()
+        val answers = summarizeAnswers(analysis.result?.questions.orEmpty(), record.notes)
         val notesCount = record.notes.values.count { note ->
-            note.text.isNotBlank() || note.mark != AnswerMark.NONE
+            note.text.isNotBlank() || note.feedback.isNotBlank() || note.mark != AnswerMark.NONE
         }
 
         return HistoryItem(
@@ -79,7 +87,10 @@ class HistoryStore(private val directory: File, private val maxRecords: Int = 50
             createdAt = analysis.createdAt,
             confirmedSkills = skills.count { it.status == SkillStatus.CONFIRMED },
             totalSkills = skills.size,
-            notesCount = notesCount
+            notesCount = notesCount,
+            assessedAnswers = answers.assessed,
+            plannedQuestions = answers.planned,
+            decision = record.interview.decision
         )
     }
 

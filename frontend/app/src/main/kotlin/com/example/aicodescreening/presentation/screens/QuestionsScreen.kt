@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +46,7 @@ import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnswerMark
 import com.example.aicodescreening.model.Question
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.summarizeAnswers
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.DrawableIcon
 import com.example.aicodescreening.presentation.components.EmptyState
@@ -73,7 +76,8 @@ fun QuestionsScreen(
     notes: Map<String, QuestionNote>,
     onNoteChange: (questionId: String, note: QuestionNote) -> Unit,
     onOpenHotspot: (String) -> Unit,
-    onCopied: (String) -> Unit
+    onCopied: (String) -> Unit,
+    onSummary: () -> Unit
 ) {
     val result = analysis.result ?: return
     val clipboard = LocalClipboardManager.current
@@ -81,10 +85,7 @@ fun QuestionsScreen(
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var editingNote by rememberSaveable { mutableStateOf<String?>(null) }
-    val answered = result.questions.count { question ->
-        val mark = notes[question.id]?.mark
-        mark != null && mark != AnswerMark.NONE
-    }
+    val summary = summarizeAnswers(result.questions, notes)
 
     val categories = result.questions.groupingBy { it.category }.eachCount()
         .entries.sortedByDescending { it.value }
@@ -118,7 +119,7 @@ fun QuestionsScreen(
                             color = OnSurface
                         )
                         Text(
-                            "≈ ${result.estimatedInterviewMinutes} минут · отмечено $answered из ${result.questions.size}",
+                            "≈ ${result.estimatedInterviewMinutes} минут · оценено ${summary.assessed} из ${summary.planned}",
                             style = MaterialTheme.typography.bodySmall,
                             color = OnSurfaceVariant
                         )
@@ -138,6 +139,9 @@ fun QuestionsScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp)
                     )
                 }
+            }
+            item {
+                OutlinedPillButton("Сводка интервью", onSummary, icon = R.drawable.ic_check_small)
             }
             if (searchVisible) {
                 item {
@@ -185,10 +189,10 @@ fun QuestionsScreen(
     if (editing != null) {
         NoteDialog(
             question = editing,
-            initial = notes[editing.id]?.text.orEmpty(),
+            initial = notes[editing.id] ?: QuestionNote(),
             onDismiss = { editingNote = null },
-            onSave = { text ->
-                onNoteChange(editing.id, (notes[editing.id] ?: QuestionNote()).copy(text = text.trim()))
+            onSave = { updatedNote ->
+                onNoteChange(editing.id, updatedNote)
                 editingNote = null
             }
         )
@@ -196,22 +200,46 @@ fun QuestionsScreen(
 }
 
 @Composable
-private fun NoteDialog(question: Question, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var text by rememberSaveable(question.id) { mutableStateOf(initial) }
+private fun NoteDialog(
+    question: Question,
+    initial: QuestionNote,
+    onDismiss: () -> Unit,
+    onSave: (QuestionNote) -> Unit
+) {
+    var text by rememberSaveable(question.id) { mutableStateOf(initial.text) }
+    var feedback by rememberSaveable(question.id) { mutableStateOf(initial.feedback) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Заметка к вопросу ${question.number}") },
+        title = { Text("Ответ на вопрос ${question.number}") },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("Что ответил кандидат") },
-                minLines = 3,
-                colors = appTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Что ответил кандидат") },
+                    minLines = 2,
+                    colors = appTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = feedback,
+                    onValueChange = { feedback = it },
+                    label = { Text("Обоснование оценки") },
+                    placeholder = { Text("Что объяснил, что пропустил") },
+                    minLines = 2,
+                    colors = appTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         },
-        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Сохранить", color = Primary) } },
+        confirmButton = {
+            TextButton(onClick = { onSave(initial.copy(text = text.trim(), feedback = feedback.trim())) }) {
+                Text("Сохранить", color = Primary)
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = Primary) } }
     )
 }
@@ -270,18 +298,24 @@ private fun QuestionCard(
                 if (question.file.isNotBlank()) MetadataChip(question.file, SurfaceContainer, OnSurfaceVariant)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(AnswerMark.GOOD, AnswerMark.PARTIAL, AnswerMark.WEAK).forEach { mark ->
+                AnswerMark.entries.filter { it != AnswerMark.NONE }.forEach { mark ->
                     CategoryChip(mark.title, selected = note.mark == mark) {
                         onNoteChange(note.copy(mark = if (note.mark == mark) AnswerMark.NONE else mark))
                     }
                 }
             }
+            if (note.mark != AnswerMark.NONE) {
+                Text(note.mark.description, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
             if (note.text.isNotBlank()) {
-                Text("Заметка: ${note.text}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                Text("Ответ — ${note.text}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
+            if (note.feedback.isNotBlank()) {
+                Text("Обоснование — ${note.feedback}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onEditNote) {
-                    Text(if (note.text.isBlank()) "Добавить заметку" else "Изменить заметку", color = Primary)
+                    Text(if (note.text.isBlank() && note.feedback.isBlank()) "Записать ответ" else "Изменить запись", color = Primary)
                 }
                 TextButton(onClick = { onNoteChange(note.copy(excluded = !note.excluded)) }) {
                     Text(if (note.excluded) "Вернуть в план" else "Исключить", color = OnSurfaceVariant)
@@ -311,7 +345,8 @@ private fun QuestionsPreview() {
             notes = emptyMap(),
             onNoteChange = { _, _ -> },
             onOpenHotspot = {},
-            onCopied = {}
+            onCopied = {},
+            onSummary = {}
         )
     }
 }

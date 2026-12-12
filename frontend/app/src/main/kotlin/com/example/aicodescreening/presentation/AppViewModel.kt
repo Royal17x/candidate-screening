@@ -14,7 +14,9 @@ import com.example.aicodescreening.backend.ServerAnalysisEngine
 import com.example.aicodescreening.model.Analysis
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
+import com.example.aicodescreening.model.InterviewReview
 import com.example.aicodescreening.model.QuestionNote
+import com.example.aicodescreening.model.RepositoryInfo
 import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.model.ThemeMode
 import com.example.aicodescreening.pdf.PdfReportWriter
@@ -53,15 +55,17 @@ data class StartProblem(val message: String, val example: String? = null)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
+    private val github = GitHubRestClient(io = Dispatchers.IO, token = BuildConfig.GITHUB_TOKEN.ifBlank { null })
 
     private val api = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }?.let(::BackendApi)
     internal val account = api?.let { AccountState(it, AccountSessionStore(application), viewModelScope, ::accountChanged) }
-    private val server = api?.let { ServerAnalysisEngine(it) { account?.session } }
-    private val engine = createRepositoryAnalyzer(server)
+    private val server = api?.let { ServerAnalysisEngine(it, github) { account?.session } }
+    private val engine = createRepositoryAnalyzer(server, github)
     private var analysisJob: Job? = null
     private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
     private var analysisLaunchSettings: AnalysisSettings? = null
+    private var reportBeforeRecalculation: HistoryRecord? = null
 
     private var backStack by mutableStateOf(
         if (prefs.onboardingDone) listOf<Screen>(Screen.NewAnalysis) else listOf(Screen.Onboarding)
@@ -92,6 +96,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var history by mutableStateOf<List<HistoryItem>>(emptyList())
         private set
+    var interview by mutableStateOf(InterviewReview())
+        private set
 
     /** Как открыть «Ключевые места»: с фильтром и/или сразу с поиском. */
     var placesFilter by mutableStateOf(PlacesFilter.ALL)
@@ -101,6 +107,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val currentScreen: Screen get() = backStack.last()
     val canGoBack: Boolean get() = backStack.size > 1
+    val showReportTabs: Boolean get() = Screen.Result in backStack
+    val willRecalculateReport: Boolean get() = currentReportSettings()?.let { it != settings } == true
 
     init {
         account?.restore()
@@ -113,6 +121,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         settings = settings.copy(useGigaChat = false)
         history = emptyList()
         notes = emptyMap()
+        interview = InterviewReview()
         val screen = currentScreen.takeIf { it == Screen.Account || it == Screen.Onboarding }
         backStack = listOf(Screen.NewAnalysis) + listOfNotNull(screen)
     }
@@ -140,13 +149,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Переключение вкладок: всё выше экрана «Результат» заменяется выбранной вкладкой. */
     fun selectTab(tab: Tab) {
+        if (tab == Tab.Settings && currentScreen != Screen.Settings && currentScreen != Screen.GigaChat) {
+            currentReportSettings()?.let { settings = it }
+        }
         val base = backStack.takeWhile { it != Screen.Result } + Screen.Result
         backStack = when (tab) {
             Tab.Analysis -> base
             Tab.Places -> base + Screen.Places
             Tab.Questions -> base + Screen.Questions
+            Tab.Repositories -> {
+                val historyIndex = backStack.indexOf(Screen.History)
+                if (historyIndex >= 0) backStack.take(historyIndex + 1) else base + Screen.History
+            }
             Tab.Settings -> base + Screen.Settings
         }
+        if (tab == Tab.Repositories) refreshHistory()
     }
 
     fun openPlaces(filter: PlacesFilter = PlacesFilter.ALL, search: Boolean = false) {
@@ -190,7 +207,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveSettings() {
         prefs.settings = settings
-        message = "Настройки сохранены — применятся к следующему анализу"
+        val report = analysis
+        if (willRecalculateReport && report?.result != null) {
+            val repository = report.repository
+            repositoryUrl = repository.url
+            prefs.lastRepositoryUrl = repository.url
+            startProblem = null
+            val previous = HistoryRecord(report, notes, analysisLaunchSettings, interview)
+            launchAnalysis(repository.owner, repository.name, previous)
+        } else {
+            message = "Настройки сохранены"
+        }
+    }
+
+    private fun currentReportSettings(): AnalysisSettings? {
+        val report = analysis?.takeIf { showReportTabs && it.result != null } ?: return null
+        val role = Roles.fromReportTitle(report.role)
+        return analysisLaunchSettings?.copy(role = role, level = report.level)
+            ?: AnalysisSettings(role = role, level = report.level)
     }
 
     fun setGigaChatEnabled(enabled: Boolean) {
@@ -236,36 +270,46 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         startProblem = null
         prefs.lastRepositoryUrl = repositoryUrl.trim()
         prefs.settings = settings
+        launchAnalysis(owner, name)
+    }
 
+    private fun launchAnalysis(owner: String, name: String, previous: HistoryRecord? = null) {
         val requestedSettings = settings
         cancelAnalysisJob()
+        reportBeforeRecalculation = previous
         val startedAt = TimeSource.Monotonic.markNow()
         analysisStartedAt = startedAt
         analysis = runningAnalysis(owner, name, requestedSettings)
         analysisLaunchSettings = requestedSettings
         notes = emptyMap()
+        interview = InterviewReview()
         backStack = beforeAnalysisScreens() + Screen.Progress
         analysisJob = viewModelScope.launch {
-            runAnalysis(owner, name, requestedSettings, startedAt)
+            runAnalysis(owner, name, requestedSettings, startedAt, previous?.analysis?.repository)
         }
     }
 
     private suspend fun runAnalysis(
-        owner: String, name: String, requestedSettings: AnalysisSettings, startedAt: TimeMark
+        owner: String, name: String, requestedSettings: AnalysisSettings, startedAt: TimeMark, source: RepositoryInfo?
     ) {
         try {
             val analysisContext = currentCoroutineContext()
-            val finished = engine.analyze(owner, name, requestedSettings) { update ->
+            val finished = engine.analyze(owner, name, requestedSettings, source) { update ->
                 analysisContext.ensureActive()
                 viewModelScope.launch {
                     if (analysisStartedAt == startedAt && analysisContext.isActive) analysis = update
                 }
             }
+            analysisStartedAt = null
             analysis = finished.copy(elapsedSeconds = startedAt.elapsedNow().inWholeSeconds)
             when (finished.status) {
                 AnalysisStatus.COMPLETED -> {
+                    reportBeforeRecalculation = null
                     persist()
                     backStack = beforeAnalysisScreens() + Screen.Result
+                    if (source?.commitSha != null && source.commitSha != finished.repository.commitSha) {
+                        message = "Отчёт пересчитан по новому коммиту ${finished.repository.shortSha}"
+                    }
                 }
                 AnalysisStatus.CANCELLED -> returnToForm(StartProblem("Сервер отменил анализ."))
                 else -> Unit
@@ -291,14 +335,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persist()
     }
 
+    fun updateInterview(review: InterviewReview) {
+        interview = review
+        persist()
+    }
+
     fun openHistory() {
         navigate(Screen.History)
         refreshHistory()
     }
 
-    fun openFromHistory(item: HistoryItem) {
+    fun openFromHistory(item: HistoryItem, showAnswers: Boolean = false) {
         viewModelScope.launch {
             val record = loadHistoryRecord(item.id)
+            if (currentScreen != Screen.History) return@launch
             if (record?.analysis?.result == null) {
                 message = "Не удалось открыть отчёт"
                 refreshHistory()
@@ -308,7 +358,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             analysis = record.analysis
             analysisLaunchSettings = record.launchSettings
             notes = record.notes
-            backStack = backStack.takeWhile { it != Screen.History && it != Screen.Result } + Screen.Result
+            interview = record.interview
+            val parent = backStack.takeWhile { it != Screen.History && it != Screen.Result } + Screen.History
+            val report = parent + Screen.Result
+            backStack = if (showAnswers) report + Screen.Questions else report
         }
     }
 
@@ -322,15 +375,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val saved = record.launchSettings
-            val role = Roles.fromSavedTitle(saved?.role ?: record.analysis.role)
+            val savedRole = saved?.role ?: record.analysis.role
+            val role = Roles.fromReportTitle(savedRole)
             settings = saved?.copy(role = role) ?: AnalysisSettings(role = role, level = record.analysis.level)
             repositoryUrl = record.analysis.repository.url
             startProblem = null
             val previous = backStack.dropLast(1)
             backStack = if (previous.lastOrNull() == Screen.NewAnalysis) previous else previous + Screen.NewAnalysis
             message = when {
+                savedRole != role && role == Roles.default -> "Прежняя должность больше недоступна. Проверьте должность и настройки перед запуском."
                 saved == null -> "В старом отчёте сохранены только ссылка, роль и уровень. Проверьте остальные настройки."
-                saved.requestsKotlinServer && saved.useGigaChat -> "Настройки восстановлены. Для этого анализа включён GigaChat."
+                settings.requestsKotlinServer && settings.useGigaChat -> "Настройки восстановлены. Для этого анализа включён GigaChat."
                 else -> "Настройки предыдущего анализа восстановлены."
             }
         }
@@ -339,15 +394,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteHistory(item: HistoryItem) {
         viewModelScope.launch {
             val session = account?.session
-            try {
+            val removed = try {
                 saveLock.withLock {
                     if (session == null) withContext(Dispatchers.IO) { historyStore.delete(item.id) }
-                    else checkNotNull(api).deleteHistory(session, item.id)
+                    else {
+                        checkNotNull(api).deleteHistory(session, item.id)
+                        true
+                    }
                 }
-                message = "Отчёт удалён"
             } catch (error: BackendFailure) {
-                message = error.message
+                if (account?.session == session) message = error.message
+                return@launch
             }
+            if (account?.session != session) return@launch
+            if (!removed) {
+                message = "Не удалось удалить отчёт"
+                refreshHistory()
+                return@launch
+            }
+            if (analysis?.id == item.id) {
+                analysis = null
+                analysisLaunchSettings = null
+                notes = emptyMap()
+                interview = InterviewReview()
+                backStack = backStack.takeWhile { it != Screen.Result && it != Screen.History } + Screen.History
+            }
+            message = "Отчёт удалён"
             refreshHistory()
         }
     }
@@ -355,8 +427,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadHistoryRecord(id: String): HistoryRecord? {
         val session = account?.session
         return try {
-            if (session == null) withContext(Dispatchers.IO) { historyStore.load(id) }
-            else checkNotNull(api).historyRecord(session, id)
+            saveLock.withLock {
+                if (session == null) withContext(Dispatchers.IO) { historyStore.load(id) }
+                else checkNotNull(api).historyRecord(session, id)
+            }.takeIf { account?.session == session }
         } catch (_: BackendFailure) {
             null
         }
@@ -366,13 +440,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun exportPdf(uri: Uri) {
         val current = analysis?.takeIf { it.result != null } ?: return
         val currentNotes = notes
+        val currentInterview = interview
         viewModelScope.launch {
             message = try {
                 withContext(Dispatchers.IO) {
                     val stream = requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri)) {
                         "Файл недоступен для записи"
                     }
-                    stream.use { PdfReportWriter().write(current, currentNotes, it) }
+                    stream.use { PdfReportWriter().write(current, currentNotes, currentInterview, it) }
                 }
                 "PDF сохранён"
             } catch (e: CancellationException) {
@@ -393,8 +468,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val session = account?.session
         viewModelScope.launch {
             try {
-                val items = if (session == null) withContext(Dispatchers.IO) { historyStore.list() }
-                else checkNotNull(api).history(session).sortedByDescending { it.createdAt }
+                val items = saveLock.withLock {
+                    if (session == null) withContext(Dispatchers.IO) { historyStore.list() }
+                    else checkNotNull(api).history(session).sortedByDescending { it.createdAt }
+                }
                 if (account?.session == session) history = items
             } catch (error: BackendFailure) {
                 if (account?.session == session) message = error.message
@@ -404,7 +481,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun persist() {
         val current = analysis?.takeIf { it.result != null } ?: return
-        val record = HistoryRecord(current, notes, analysisLaunchSettings)
+        val record = HistoryRecord(current, notes, analysisLaunchSettings, interview)
         val session = account?.session
         viewModelScope.launch {
             // Сохранения идут по очереди, чтобы быстрые правки заметок не перезаписали друг друга.
@@ -415,7 +492,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    if (account?.session == session) message = "Не удалось сохранить отчёт в истории."
+                    if (account?.session == session && analysis?.id == current.id) {
+                        message = "Не удалось сохранить изменения интервью"
+                    }
                 }
             }
         }
@@ -424,6 +503,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Кнопка «Отменить анализ» и системная «Назад» на экране загрузки. */
     fun cancelAndReturn() {
         cancelAnalysisJob()
+        if (restorePreviousReport()) return
         backStack = backStack.takeWhile { it != Screen.Progress }.ifEmpty { listOf(Screen.NewAnalysis) }
     }
 
@@ -438,8 +518,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun returnToForm(problem: StartProblem) {
+        analysisStartedAt = null
+        if (restorePreviousReport()) {
+            message = problem.message
+            return
+        }
         startProblem = problem
         backStack = beforeAnalysisScreens().ifEmpty { listOf(Screen.NewAnalysis) }
+    }
+
+    private fun restorePreviousReport(): Boolean {
+        val previous = reportBeforeRecalculation ?: return false
+        reportBeforeRecalculation = null
+        analysis = previous.analysis
+        analysisLaunchSettings = previous.launchSettings
+        notes = previous.notes
+        interview = previous.interview
+        backStack = beforeAnalysisScreens() + Screen.Result
+        return true
     }
 
     private fun cancelAnalysisJob() {
@@ -453,8 +549,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
 }
 
-private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?): RepositoryAnalyzer {
-    val githubToken = BuildConfig.GITHUB_TOKEN.ifBlank { null }
+private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?, github: GitHubRestClient): RepositoryAnalyzer {
     val modelKey = BuildConfig.LLM_API_KEY.ifBlank { null }
     val modelClient = if (modelKey == null) {
         HeuristicOnlyClient
@@ -462,14 +557,14 @@ private fun createRepositoryAnalyzer(server: ServerAnalysisEngine?): RepositoryA
         AnthropicAnalysisClient(modelKey, BuildConfig.LLM_MODEL, Dispatchers.IO)
     }
     val localEngine = AnalysisEngine(
-        github = GitHubRestClient(io = Dispatchers.IO, token = githubToken),
+        github = github,
         insights = modelClient
     )
-    return RepositoryAnalyzer { owner, name, settings, onUpdate ->
+    return RepositoryAnalyzer { owner, name, settings, source, onUpdate ->
         if (server != null && settings.requestsKotlinServer) {
             server.analyze(owner, name, settings, onUpdate)
         } else {
-            withContext(Dispatchers.Default) { localEngine.analyze(owner, name, settings, onUpdate) }
+            withContext(Dispatchers.Default) { localEngine.analyze(owner, name, settings, source, onUpdate) }
         }
     }
 }

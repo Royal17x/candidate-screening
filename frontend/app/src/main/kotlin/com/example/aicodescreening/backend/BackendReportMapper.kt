@@ -15,6 +15,8 @@ import com.example.aicodescreening.model.Stage
 import com.example.aicodescreening.model.StageState
 import com.example.aicodescreening.model.Tone
 import com.example.aicodescreening.repositoryanalysis.RepositoryHeuristics
+import com.example.aicodescreening.repositoryanalysis.RoleProfile
+import com.example.aicodescreening.repositoryanalysis.countLanguageFiles
 
 internal fun Analysis.withBackendProgress(status: BackendAnalysisStatus, elapsedSeconds: Long): Analysis {
     val stage = when (status.stage) {
@@ -35,7 +37,8 @@ internal fun Analysis.withBackendProgress(status: BackendAnalysisStatus, elapsed
 internal fun Analysis.withBackendResult(
     status: BackendAnalysisStatus,
     report: BackendAnalysisReport?,
-    tree: BackendAnalysisTree
+    tree: BackendAnalysisTree,
+    readmeExcerpt: String?
 ): Analysis {
     if (report != null && report.commitSha != tree.commitSha) {
         throw BackendFailure("Сервер вернул отчёт и дерево из разных коммитов.")
@@ -43,8 +46,14 @@ internal fun Analysis.withBackendResult(
     val entries = tree.entries.map { entry ->
         Entry(path = entry.path, isDirectory = entry.kind == "tree", size = entry.sizeBytes ?: 0L)
     }
-    val hotspots = report?.keyPlaces.orEmpty().map(BackendKeyPlace::toHotspot)
-    val questions = report?.questions.orEmpty().mapIndexed { index, question -> question.toQuestion(index + 1) }
+    val profile = RoleProfile.from(role)
+    val hotspots = report?.keyPlaces.orEmpty()
+        .filter { it.matchesRole(profile) }
+        .map(BackendKeyPlace::toHotspot)
+    val hotspotIds = hotspots.map { it.id }.toSet()
+    val questions = report?.questions.orEmpty()
+        .filter { it.keyPlaceId in hotspotIds }
+        .mapIndexed { index, question -> question.toQuestion(index + 1) }
     val warnings = (status.warnings + report?.warnings.orEmpty() +
         if (tree.truncated) listOf("Дерево репозитория усечено.") else emptyList()).distinct()
     val result = AnalysisResult(
@@ -71,7 +80,9 @@ internal fun Analysis.withBackendResult(
         usedLanguageModel = report?.components?.get("aiEnrichment") == "READY",
         skillsAvailable = false,
         isPartial = status.status == BackendAnalysisState.PARTIAL,
-        warnings = warnings
+        warnings = warnings,
+        readmeExcerpt = readmeExcerpt,
+        languageFiles = countLanguageFiles(entries)
     )
     return copy(
         status = AnalysisStatus.COMPLETED,
@@ -98,6 +109,19 @@ private fun backendStages(activeStage: Int, queued: Boolean = false): List<Stage
         }
         Stage(key, title, description, state)
     }
+}
+
+private fun BackendKeyPlace.matchesRole(profile: RoleProfile): Boolean {
+    val topicKey = when (topic) {
+        "STRUCTURE" -> "architecture"
+        "API" -> "network"
+        "DATA" -> "database"
+        "ASYNC" -> "coroutines"
+        "UI", "STATE" -> "web_ui"
+        else -> return false
+    }
+    return topicKey in profile.topicWeights && profile.includesPath(evidence.path) &&
+        targetEvidence?.let { profile.includesPath(it.path) } != false
 }
 
 private fun BackendKeyPlace.toHotspot(): Hotspot = Hotspot(

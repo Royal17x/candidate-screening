@@ -6,8 +6,10 @@ import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
 import com.example.aicodescreening.model.Complexity
 import com.example.aicodescreening.model.Entry
+import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.model.Metrics
 import com.example.aicodescreening.model.Question
+import com.example.aicodescreening.model.RepositoryInfo
 import com.example.aicodescreening.model.SkillAssessment
 import com.example.aicodescreening.model.SkillStatus
 import com.example.aicodescreening.model.SourceLanguage
@@ -17,6 +19,9 @@ import com.example.aicodescreening.repositoryanalysis.github.GitHubFailure
 import com.example.aicodescreening.repositoryanalysis.github.GitHubSource
 import com.example.aicodescreening.repositoryanalysis.github.RepositorySnapshot
 import com.example.aicodescreening.repositoryanalysis.github.SnapshotLimits
+import com.example.aicodescreening.repositoryanalysis.github.isRootReadme
+import com.example.aicodescreening.repositoryanalysis.github.readmeExcerpt
+import com.example.aicodescreening.repositoryanalysis.skills.CodeQualityRubric
 import com.example.aicodescreening.repositoryanalysis.skills.Rubric
 import com.example.aicodescreening.repositoryanalysis.skills.Rubrics
 import com.example.aicodescreening.repositoryanalysis.skills.SkillEvaluator
@@ -52,6 +57,7 @@ class AnalysisEngine(
         owner: String,
         name: String,
         settings: AnalysisSettings,
+        source: RepositoryInfo? = null,
         onUpdate: (Analysis) -> Unit
     ): Analysis {
         val startedAt = now()
@@ -71,7 +77,7 @@ class AnalysisEngine(
         )
         val heuristics = RepositoryHeuristics(settings.role, settings.level, settings.factors)
         progress.publish()
-        val snapshot = downloadSnapshot(owner, name, progress)
+        val snapshot = downloadSnapshot(owner, name, progress, source)
         val entries = snapshot.entries
 
         val sources = snapshot.texts.filterKeys { RepositoryHeuristics.isCodeFile(it) }
@@ -87,7 +93,8 @@ class AnalysisEngine(
         }
         val languages = sources.keys.mapNotNull(SourceLanguage::forPath)
             .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
-        val readme = if (settings.analyzeReadme) snapshot.readmeExcerpt() else null
+        val readme = snapshot.texts.entries.firstOrNull { (path, _) -> isRootReadme(path) }
+            ?.value?.let(::readmeExcerpt)
         val projectStack = snapshot.detectTechnologies(languages)
         val technologies = if (settings.factors.technologies) projectStack else emptyList()
         val relatedStack = technologies.take(3)
@@ -116,13 +123,12 @@ class AnalysisEngine(
                 .withStage(AnalysisStep.QUESTIONS, StageState.ACTIVE)
         }
 
-        val overview = heuristics.overview(entries, technologies, localHotspots, readme)
+        val overview = heuristics.overview(skills)
         val enrichmentRequest = InsightRequest(
             repository = "$owner/$name",
             role = settings.role,
             level = settings.level,
             technologies = technologies,
-            readme = readme,
             hotspots = localHotspots,
             draftSummary = overview.summary
         )
@@ -134,15 +140,15 @@ class AnalysisEngine(
         // Вопросы по навыкам всегда остаются, поскольку привязаны к рубрике и коду.
         val hotspotQuestions = enrichment?.questions?.takeIf { it.isNotEmpty() }
             ?: heuristics.buildQuestions(localHotspots)
-        val questions = renumber(skillQuestions(skills, rubric) + hotspotQuestions)
+        val questions = renumber(skillQuestions(skills, rubric, settings.level) + hotspotQuestions)
 
         val result = AnalysisResult(
             rubricVersion = rubric.version,
             skills = skills,
             summary = enrichment?.summary ?: overview.summary,
-            levelFit = enrichment?.levelFit ?: overview.levelFit,
-            strengths = enrichment?.strengths?.takeIf { it.isNotEmpty() } ?: overview.strengths,
-            weaknesses = enrichment?.weaknesses?.takeIf { it.isNotEmpty() } ?: overview.weaknesses,
+            levelFit = overview.levelFit,
+            strengths = overview.strengths,
+            weaknesses = overview.weaknesses,
             signals = overview.signals,
             technologies = technologies,
             metrics = Metrics(
@@ -158,6 +164,8 @@ class AnalysisEngine(
             estimatedInterviewMinutes = estimateMinutes(questions.size),
             entries = limitEntries(entries, sources.keys),
             usedLanguageModel = enrichment != null,
+            readmeExcerpt = readme,
+            languageFiles = countLanguageFiles(entries),
             isPartial = snapshot.truncated,
             warnings = if (snapshot.truncated) {
                 listOf("Часть файлов пропущена из-за ограничения размера или недоступна на GitHub.")
@@ -172,34 +180,40 @@ class AnalysisEngine(
         return progress.current
     }
 
-    private suspend fun downloadSnapshot(owner: String, name: String, progress: Progress): RepositorySnapshot {
-        val repository = github.call { repository(owner, name) }
-        if (repository.isPrivate) {
+    private suspend fun downloadSnapshot(
+        owner: String, name: String, progress: Progress, source: RepositoryInfo?
+    ): RepositorySnapshot {
+        val pinned = source?.takeIf { it.commitSha != null && it.owner == owner && it.name == name }
+        val repository = if (pinned == null) github.call { repository(owner, name) } else null
+        if (repository?.isPrivate == true) {
             throw AnalysisFailure(AnalysisFailure.Code.NOT_ACCESSIBLE, "Поддерживаются только публичные репозитории")
         }
-        if (repository.sizeKb == 0L) {
+        if (repository?.sizeKb == 0L) {
             throw AnalysisFailure(AnalysisFailure.Code.EMPTY, "В репозитории нет кода для анализа")
         }
-        val branch = repository.defaultBranch
-        val commitSha = github.call { latestCommit(owner, name, branch) }
+        val branch = pinned?.branch ?: repository?.defaultBranch
+        val commitSha = pinned?.commitSha ?: github.call { latestCommit(owner, name, requireNotNull(branch)) }
         val shortSha = commitSha.take(7)
+        val cached = lastSnapshot?.takeIf { it.owner == owner && it.name == name && it.sha == commitSha }
         progress.update {
             it.copy(
                 progress = 6,
-                repository = it.repository.copy(
-                    name = repository.name,
+                repository = pinned ?: it.repository.copy(
+                    name = repository?.name ?: name,
                     branch = branch,
-                    pushedAt = repository.pushedAt?.toString(),
+                    pushedAt = repository?.pushedAt?.toString(),
                     commitSha = commitSha
                 )
-            ).withStage(AnalysisStep.SNAPSHOT, StageState.ACTIVE, "Скачиваем коммит $shortSha ветки $branch")
+            ).withStage(
+                AnalysisStep.SNAPSHOT, StageState.ACTIVE,
+                if (cached == null) "Загружаем коммит $shortSha" else "Используем коммит $shortSha из памяти"
+            )
         }
-        val cached = lastSnapshot?.takeIf { it.owner == owner && it.name == name && it.sha == commitSha }
         val snapshot = if (cached != null) {
             cached.snapshot
         } else {
             lastSnapshot = null
-            github.call { snapshot(owner, name, commitSha, limits, repository.sizeKb, progress::onBytesDownloaded) }.also {
+            github.call { snapshot(owner, name, commitSha, limits, repository?.sizeKb, progress::onBytesDownloaded) }.also {
                 currentCoroutineContext().ensureActive()
                 if (!it.truncated) lastSnapshot = CachedSnapshot(owner, name, commitSha, it)
             }
@@ -221,10 +235,6 @@ class AnalysisEngine(
         }
         return TechDetector.detect(entries, manifests, languages)
     }
-
-    private fun RepositorySnapshot.readmeExcerpt(): String? =
-        texts.entries.firstOrNull { (path, _) -> '/' !in path && path.startsWith("readme", ignoreCase = true) }
-            ?.value?.take(20_000)
 
     private suspend fun inspectSources(
         sources: Map<String, String>,
@@ -270,10 +280,11 @@ class AnalysisEngine(
      * По одному вопросу на навык: для подтверждённых и спорных — по найденному коду,
      * для «Недостаточно данных» — общий вопрос рубрики, чтобы проверить навык устно.
      */
-    private fun skillQuestions(skills: List<SkillAssessment>, rubric: Rubric): List<Question> =
+    private fun skillQuestions(skills: List<SkillAssessment>, rubric: Rubric, level: Level): List<Question> =
         skills.mapNotNull { skill ->
             val evidence = skill.evidence.firstOrNull()
-            val text = evidence?.question ?: SkillEvaluator.fallbackQuestion(rubric, skill.id) ?: return@mapNotNull null
+            val text = CodeQualityRubric.interviewQuestion(skill.id, level, evidence)
+                ?: evidence?.question ?: SkillEvaluator.fallbackQuestion(rubric, skill.id) ?: return@mapNotNull null
             Question(
                 id = "skill-${skill.id}",
                 number = 0,

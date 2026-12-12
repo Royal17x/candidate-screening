@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.aicodescreening.R
+import com.example.aicodescreening.model.InterviewDecision
 import com.example.aicodescreening.model.Level
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.EmptyState
@@ -54,13 +55,14 @@ fun HistoryScreen(
     items: List<HistoryItem>,
     onBack: () -> Unit,
     onOpen: (HistoryItem) -> Unit,
+    onAnswers: (HistoryItem) -> Unit,
     onDelete: (HistoryItem) -> Unit,
     onRepeat: (HistoryItem) -> Unit,
     synced: Boolean = false
 ) {
     var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(Background)) {
-        AppTopBar(title = "История анализов", onBack = onBack)
+        AppTopBar(title = "Репозитории", onBack = onBack)
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
@@ -77,7 +79,13 @@ fun HistoryScreen(
             }
             if (items.isEmpty()) item { EmptyState("Здесь появятся завершённые анализы") }
             items(items, key = { it.id }) { item ->
-                HistoryRow(item, onOpen = { onOpen(item) }, onDelete = { pendingDelete = item.id }, onRepeat = { onRepeat(item) })
+                HistoryRow(
+                    item,
+                    onOpen = { onOpen(item) },
+                    onAnswers = { onAnswers(item) },
+                    onDelete = { pendingDelete = item.id },
+                    onRepeat = { onRepeat(item) }
+                )
             }
         }
     }
@@ -99,7 +107,13 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun HistoryRow(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Unit, onRepeat: () -> Unit) {
+private fun HistoryRow(
+    item: HistoryItem,
+    onOpen: () -> Unit,
+    onAnswers: () -> Unit,
+    onDelete: () -> Unit,
+    onRepeat: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -124,6 +138,16 @@ private fun HistoryRow(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Un
                 color = OnSurfaceVariant
             )
             Text("${item.role} · ${item.level.title}", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            if (item.plannedQuestions > 0) {
+                Text(
+                    "Оценено ${item.assessedAnswers} из ${item.plannedQuestions}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnSurfaceVariant
+                )
+            }
+            if (item.decision != InterviewDecision.UNDECIDED) {
+                Text(item.decision.title, style = MaterialTheme.typography.bodySmall, color = OnSurface)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (item.totalSkills > 0) {
                     MetadataChip("Навыки: ${item.confirmedSkills}/${item.totalSkills}", SuccessContainer, OnSuccessContainer)
@@ -132,6 +156,7 @@ private fun HistoryRow(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Un
             }
         }
         Column(horizontalAlignment = Alignment.End) {
+            TextButton(onClick = onAnswers) { Text("Ответы", color = Primary) }
             TextButton(onClick = onRepeat) { Text("Повторить", color = Primary) }
             TextButton(onClick = onDelete) { Text("Удалить", color = ErrorColor) }
         }
@@ -161,6 +186,7 @@ private fun HistoryPreview() {
             items = listOf(report),
             onBack = {},
             onOpen = {},
+            onAnswers = {},
             onDelete = {},
             onRepeat = {}
         )

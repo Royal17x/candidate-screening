@@ -2,10 +2,13 @@ package com.example.aicodescreening.backend
 
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.AnalysisStatus
+import com.example.aicodescreening.model.Roles
+import com.example.aicodescreening.repositoryanalysis.github.GitHubRestClient
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -19,15 +22,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerAnalysisEngineTest {
+    private val settings = AnalysisSettings(role = Roles.BACKEND)
+
     @Test
     fun usesSessionAndLoadsReportAndPaginatedTree() = runBlocking {
         withBackend { engine, requests ->
-            val analysis = engine.analyze("example", "demo", AnalysisSettings()) {}
+            val analysis = engine.analyze("example", "demo", settings) {}
             val result = checkNotNull(analysis.result)
 
             assertEquals(AnalysisStatus.COMPLETED, analysis.status)
             assertEquals("abc123", analysis.repository.commitSha)
-            assertEquals(listOf("src", "src/Main.kt"), result.entries.map { it.path })
+            assertEquals(listOf("src", "src/Main.kt", "README.md"), result.entries.map { it.path })
+            assertEquals("Пример проекта", result.readmeExcerpt)
             assertEquals(listOf("Kotlin"), result.technologies)
             assertEquals(7, result.hotspots.single().code.single().number)
             val target = checkNotNull(result.hotspots.single().targetFragment)
@@ -39,31 +45,35 @@ class ServerAnalysisEngineTest {
             assertFalse(result.skillsAvailable)
             assertFalse(result.isPartial)
 
-            assertEquals(listOf("POST", "POST", "GET", "GET", "GET", "GET"), requests.map { it.method })
+            assertEquals(listOf("POST", "POST", "GET", "GET", "GET", "GET", "GET"), requests.map { it.method })
             assertEquals("/v1/sessions", requests.first().path)
-            assertTrue(requests.drop(1).all { it.authorization == "Bearer test-session" })
+            assertTrue(requests.subList(1, 6).all { it.authorization == "Bearer test-session" })
+            assertEquals(null, requests.last().authorization)
             val submission = requests[1]
             assertEquals("/v1/analyses", submission.path)
             val idempotencyKey = checkNotNull(submission.idempotencyKey)
             assertEquals(UUID.fromString(idempotencyKey).toString(), idempotencyKey)
             val body = Json.parseToJsonElement(submission.body).jsonObject
             assertEquals("https://github.com/example/demo", body.getValue("repositoryUrl").jsonPrimitive.content)
-            assertEquals("ANDROID", body.getValue("roleProfile").jsonPrimitive.content)
+            assertEquals("BACKEND", body.getValue("roleProfile").jsonPrimitive.content)
             assertEquals("PUBLIC", body.getValue("accessMode").jsonPrimitive.content)
+            assertFalse(body.getValue("options").jsonObject.getValue("analyzeReadme").jsonPrimitive.boolean)
             assertFalse(body.getValue("aiConsent").jsonObject.getValue("granted").jsonPrimitive.boolean)
-            assertEquals("limit=500&cursor=next%2Fpage%2B", requests.last().query)
+            assertEquals("limit=500&cursor=next%2Fpage%2B", requests[5].query)
+            assertEquals("/example/demo/abc123/README.md", requests.last().path)
         }
     }
 
     @Test
     fun preservesTreeWhenServerPublishesPartialResultWithoutReport() = runBlocking {
         withBackend(BackendAnalysisState.PARTIAL) { engine, _ ->
-            val analysis = engine.analyze("example", "demo", AnalysisSettings()) {}
+            val analysis = engine.analyze("example", "demo", settings) {}
             val result = checkNotNull(analysis.result)
 
             assertTrue(result.isPartial)
             assertEquals(listOf("Пока доступно дерево."), result.warnings)
-            assertEquals(listOf("src", "src/Main.kt"), result.entries.map { it.path })
+            assertEquals(listOf("src", "src/Main.kt", "README.md"), result.entries.map { it.path })
+            assertEquals("Пример проекта", result.readmeExcerpt)
             assertTrue(result.questions.isEmpty())
         }
     }
@@ -72,7 +82,7 @@ class ServerAnalysisEngineTest {
     fun sendsCancellationToServerWhenAnalysisJobIsCancelled() = runBlocking {
         withBackend(BackendAnalysisState.RUNNING) { engine, requests ->
             val analysisJob = launch {
-                engine.analyze("example", "demo", AnalysisSettings()) { cancel() }
+                engine.analyze("example", "demo", settings) { cancel() }
             }
             analysisJob.join()
 
@@ -107,8 +117,10 @@ class ServerAnalysisEngineTest {
         }
         server.start()
         try {
-            val api = BackendApi("http://127.0.0.1:${server.address.port}")
-            check(ServerAnalysisEngine(api), requests)
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val api = BackendApi(baseUrl)
+            val github = GitHubRestClient(Dispatchers.IO, rawBaseUrl = baseUrl)
+            check(ServerAnalysisEngine(api, github), requests)
         } finally {
             server.stop(0)
         }
@@ -133,11 +145,17 @@ class ServerAnalysisEngineTest {
                 {
                   "commitSha":"abc123","branch":"main","rubricVersion":"1","summary":"Один файл.",
                   "fileCount":1,"inspectedFileCount":1,"technologies":[{"name":"Kotlin"}],
-                  "keyPlaces":[{"id":"place","title":"Состояние","topic":"STATE","ruleId":"STATE-01",
-                    "relevanceScore":80,"complexity":"LOW","evidence":$evidence,
-                    "targetEvidence":{"path":"src/State #2.kt","fromLine":11,"toLine":12,"lines":["class State {","}"]}}],
-                  "questions":[{"id":"question","text":"Как меняется состояние?","topic":"STATE",
-                    "keyPlaceId":"place","evidence":$evidence}],
+                  "keyPlaces":[
+                    {"id":"place","title":"Связь компонентов","topic":"STRUCTURE","ruleId":"STRUCTURE-01",
+                      "relevanceScore":80,"complexity":"LOW","evidence":$evidence,
+                      "targetEvidence":{"path":"src/State #2.kt","fromLine":11,"toLine":12,"lines":["class State {","}"]}},
+                    {"id":"ui","title":"Состояние интерфейса","topic":"STATE","ruleId":"STATE-01",
+                      "relevanceScore":80,"complexity":"LOW","evidence":$evidence}
+                  ],
+                  "questions":[
+                    {"id":"question","text":"Как связаны компоненты?","topic":"STRUCTURE","keyPlaceId":"place","evidence":$evidence},
+                    {"id":"ui-question","text":"Как обновляется экран?","topic":"STATE","keyPlaceId":"ui","evidence":$evidence}
+                  ],
                   "aiSignals":[],"components":{"aiEnrichment":"DISABLED"},"warnings":[]
                 }
             """.trimIndent()
@@ -145,8 +163,9 @@ class ServerAnalysisEngineTest {
         "/v1/analyses/$id/tree" -> 200 to if (request.query == "limit=500") {
             """{"commitSha":"abc123","entries":[{"path":"src","kind":"tree","sizeBytes":null}],"nextCursor":"next/page+","truncated":false}"""
         } else {
-            """{"commitSha":"abc123","entries":[{"path":"src/Main.kt","kind":"blob","sizeBytes":24}],"nextCursor":null,"truncated":false}"""
+            """{"commitSha":"abc123","entries":[{"path":"src/Main.kt","kind":"blob","sizeBytes":24},{"path":"README.md","kind":"blob","sizeBytes":26}],"nextCursor":null,"truncated":false}"""
         }
+        "/example/demo/abc123/README.md" -> 200 to "Пример проекта"
         else -> 404 to """{"code":"NOT_FOUND","message":"Маршрут не найден."}"""
     }
 

@@ -3,6 +3,8 @@ package com.example.aicodescreening.presentation.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +29,7 @@ import com.example.aicodescreening.R
 import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.AnalysisSettings
 import com.example.aicodescreening.model.Roles
-import com.example.aicodescreening.presentation.components.AppSwitch
+import com.example.aicodescreening.model.ThemeMode
 import com.example.aicodescreening.presentation.components.AppTopBar
 import com.example.aicodescreening.presentation.components.LevelSelector
 import com.example.aicodescreening.presentation.components.OutlinedPillButton
@@ -43,13 +46,17 @@ import com.example.aicodescreening.presentation.theme.Primary
 import com.example.aicodescreening.presentation.theme.Surface
 import com.example.aicodescreening.presentation.theme.SurfaceContainerLow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AnalysisSettings,
     onSettingsChange: (AnalysisSettings) -> Unit,
+    themeMode: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
     onBack: (() -> Unit)?,
     onSave: () -> Unit,
-    onGigaChat: (() -> Unit)? = null
+    onGigaChat: (() -> Unit)? = null,
+    recalculateReport: Boolean = false
 ) {
     Column(
         Modifier
@@ -65,6 +72,19 @@ fun SettingsScreen(
                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionHeading("Тема оформления")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (mode in ThemeMode.entries) {
+                        FilterChip(
+                            selected = mode == themeMode,
+                            onClick = { onThemeChange(mode) },
+                            label = { Text(mode.title) }
+                        )
+                    }
+                }
+            }
+
             RoleDropdown(
                 role = settings.role,
                 roles = Roles.all,
@@ -84,19 +104,6 @@ fun SettingsScreen(
                 onSettingsChange(settings.copy(factors = factors))
             }
 
-            SectionHeading("Источник и доступ")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(SurfaceContainerLow, RoundedCornerShape(16.dp))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                SwitchRow("Анализировать README", "Учитывать описание и решения", settings.analyzeReadme) {
-                    onSettingsChange(settings.copy(analyzeReadme = it))
-                }
-            }
-
             onGigaChat?.let {
                 SectionHeading("Искусственный интеллект")
                 OutlinedPillButton("GigaChat", it, icon = R.drawable.ic_sparkles)
@@ -107,9 +114,15 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                PrimaryButton("Сохранить настройки", R.drawable.ic_check, onSave, large = false)
+                PrimaryButton(
+                    if (recalculateReport) "Пересчитать отчёт" else "Сохранить настройки",
+                    R.drawable.ic_check,
+                    onSave,
+                    large = false
+                )
                 Text(
-                    "Применится к следующему анализу",
+                    if (recalculateReport) "Прежний отчёт и ответы останутся в истории"
+                    else "Применится к следующему анализу",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -141,7 +154,7 @@ private fun AnalysisFactorsCard(factors: AnalysisFactors, onChange: (AnalysisFac
         )
         FactorRow(
             title = "Ключевые участки по роли",
-            caption = "Релевантность вакансии",
+            caption = "Расширенная подборка по выбранной должности",
             checked = factors.roleHotspots,
             onChange = { checked -> onChange(factors.copy(roleHotspots = checked)) }
         )
@@ -166,20 +179,6 @@ private fun FactorRow(title: String, caption: String, checked: Boolean, onChange
     }
 }
 
-@Composable
-private fun SwitchRow(title: String, caption: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        AppSwitch(checked, onChange)
-        TitleWithCaption(title, caption)
-    }
-}
-
 @Preview(widthDp = 412, heightDp = 915)
 @Composable
 private fun SettingsPreview() {
@@ -187,6 +186,8 @@ private fun SettingsPreview() {
         SettingsScreen(
             settings = AnalysisSettings(),
             onSettingsChange = {},
+            themeMode = ThemeMode.SYSTEM,
+            onThemeChange = {},
             onBack = {},
             onSave = {}
         )
