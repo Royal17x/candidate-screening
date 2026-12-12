@@ -59,6 +59,7 @@ import com.example.aicodescreening.repositoryanalysis.interviewFocus
 import com.example.aicodescreening.repositoryanalysis.itemsToVerify
 import com.example.aicodescreening.repositoryanalysis.languagesInSnapshot
 import com.example.aicodescreening.repositoryanalysis.projectDescription
+import com.example.aicodescreening.model.practiceCards
 import com.example.aicodescreening.repositoryanalysis.technologiesWithoutLanguages
 import java.time.Duration
 import java.time.Instant
@@ -75,7 +76,8 @@ fun ResultScreen(
     onStructure: () -> Unit,
     onSkills: () -> Unit,
     onExportPdf: () -> Unit,
-    onNewAnalysis: () -> Unit
+    onNewAnalysis: () -> Unit,
+    onPractice: () -> Unit
 ) {
     val result = analysis.result ?: return
     val languages = result.languagesInSnapshot()
@@ -202,6 +204,9 @@ fun ResultScreen(
                     icon = R.drawable.ic_star_circle
                 )
                 OutlinedPillButton("Экспорт в PDF", onClick = onExportPdf, icon = R.drawable.ic_file_text)
+                if (result.practiceCards().isNotEmpty()) {
+                    OutlinedPillButton("Тренировка по репозиторию", onClick = onPractice, icon = R.drawable.ic_play)
+                }
                 TextButton(onClick = onNewAnalysis) { Text("Новый анализ", color = Primary) }
             }
         }
@@ -313,7 +318,8 @@ private fun ResultPreview() {
             onStructure = {},
             onSkills = {},
             onExportPdf = {},
-            onNewAnalysis = {}
+            onNewAnalysis = {},
+            onPractice = {}
         )
     }
 }

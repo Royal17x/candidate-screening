@@ -94,7 +94,10 @@ fun HistoryScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Удалить отчёт?") },
-            text = { Text("Отчёт ${target.repository} и заметки к нему будут удалены с устройства.") },
+            text = {
+                val location = if (synced) "из облачной истории аккаунта" else "с устройства"
+                Text("Отчёт ${target.repository} и заметки к нему будут удалены $location.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     pendingDelete = null

@@ -77,7 +77,7 @@ internal fun Analysis.withBackendResult(
         questions = questions,
         estimatedInterviewMinutes = if (questions.isEmpty()) 0 else (questions.size * 3).coerceIn(15, 60),
         entries = entries,
-        usedLanguageModel = report?.components?.get("aiEnrichment") == "READY",
+        usedLanguageModel = report?.components?.get("aiEnrichment") in setOf("READY", "PARTIAL"),
         skillsAvailable = false,
         isPartial = status.status == BackendAnalysisState.PARTIAL,
         warnings = warnings,

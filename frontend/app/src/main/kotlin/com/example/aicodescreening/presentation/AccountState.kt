@@ -9,6 +9,7 @@ import com.example.aicodescreening.backend.BackendApi
 import com.example.aicodescreening.backend.BackendFailure
 import com.example.aicodescreening.backend.BackendSession
 import com.example.aicodescreening.backend.PersonalGigaChatResponse
+import com.example.aicodescreening.backend.GigaChatBalanceEntry
 import com.example.aicodescreening.storage.AccountSessionStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,8 @@ internal class AccountState(
     var message by mutableStateOf<String?>(null)
         private set
     var gigaChat by mutableStateOf<PersonalGigaChatResponse?>(null)
+        private set
+    var gigaChatBalance by mutableStateOf<List<GigaChatBalanceEntry>?>(null)
         private set
     var recoveryCode by mutableStateOf<String?>(null)
         private set
@@ -58,9 +61,10 @@ internal class AccountState(
     fun dismissRecoveryCode() {
         recoveryCode = null
     }
-    fun update(name: String, avatar: String) = run {
-        profile = api.updateProfile(requireSession(), name, avatar)
+    fun update(name: String, avatar: String, photo: String?, onSaved: () -> Unit) = run {
+        profile = api.updateProfile(requireSession(), name, avatar, photo)
         message = "Профиль сохранён."
+        onSaved()
     }
 
     fun changePassword(current: String, replacement: String) = run {
@@ -82,13 +86,23 @@ internal class AccountState(
 
     fun loadGigaChat() = run { gigaChat = api.personalGigaChat(requireSession()) }
 
-    fun connectGigaChat(key: String, scope: String) = run {
+    fun loadGigaChatBalance() = run { gigaChatBalance = api.gigaChatBalance(requireSession()).entries }
+
+    fun updateGigaChatBudget(tokens: Long, onSaved: () -> Unit) = run {
+        gigaChat = api.updateGigaChatBudget(requireSession(), tokens)
+        onSaved()
+    }
+
+    fun connectGigaChat(key: String, scope: String, onConnected: () -> Unit) = run {
         gigaChat = api.connectGigaChat(requireSession(), key, scope)
+        gigaChatBalance = null
         message = "Личный ключ подключён."
+        onConnected()
     }
 
     fun disconnectGigaChat() = run {
         api.disconnectGigaChat(requireSession())
+        gigaChatBalance = null
         gigaChat = api.personalGigaChat(requireSession())
         message = "Ключ отключён."
     }
@@ -107,6 +121,7 @@ internal class AccountState(
         session = null
         profile = null
         gigaChat = null
+        gigaChatBalance = null
         recoveryCode = null
         if (hadSession) onIdentityChanged()
     }

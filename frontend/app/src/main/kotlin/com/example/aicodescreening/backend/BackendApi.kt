@@ -39,8 +39,8 @@ internal class BackendApi(private val baseUrl: String) {
 
     suspend fun profile(session: BackendSession): AccountProfile = request("GET", "/v1/account", session)
 
-    suspend fun updateProfile(session: BackendSession, name: String, avatar: String): AccountProfile =
-        request("PUT", "/v1/account", session, json.encodeToString(AccountProfileUpdate(name, avatar)))
+    suspend fun updateProfile(session: BackendSession, name: String, avatar: String, photo: String?): AccountProfile =
+        request("PUT", "/v1/account", session, json.encodeToString(AccountProfileUpdate(name, avatar, photo)))
 
     suspend fun changePassword(session: BackendSession, current: String, replacement: String) {
         request<Unit>("PUT", "/v1/account/password", session, json.encodeToString(AccountPasswordChange(current, replacement)))
@@ -70,6 +70,12 @@ internal class BackendApi(private val baseUrl: String) {
     suspend fun personalGigaChat(session: BackendSession): PersonalGigaChatResponse =
         request("GET", "/v1/account/gigachat", session)
 
+    suspend fun gigaChatBalance(session: BackendSession): GigaChatBalanceResponse =
+        request("GET", "/v1/account/gigachat/balance", session, readTimeoutMillis = 25_000)
+
+    suspend fun updateGigaChatBudget(session: BackendSession, tokens: Long): PersonalGigaChatResponse =
+        request("PUT", "/v1/account/gigachat/budget", session, json.encodeToString(GigaChatBudgetRequest(tokens)))
+
     suspend fun connectGigaChat(session: BackendSession, key: String, scope: String): PersonalGigaChatResponse =
         request("PUT", "/v1/account/gigachat", session, json.encodeToString(GigaChatKeyRequest(key, scope)), readTimeoutMillis = 35_000)
 
@@ -80,7 +86,7 @@ internal class BackendApi(private val baseUrl: String) {
     private fun historyPath(id: String) = "/v1/account/history/${URLEncoder.encode(id, "UTF-8")}"
 
     suspend fun checkGigaChat(session: BackendSession): BackendGigaChatStatus =
-        request("POST", "/v1/ai/gigachat/check", session, readTimeoutMillis = 25_000)
+        request("POST", "/v1/ai/gigachat/check", session, readTimeoutMillis = 35_000)
 
     suspend fun startAnalysis(
         session: BackendSession,

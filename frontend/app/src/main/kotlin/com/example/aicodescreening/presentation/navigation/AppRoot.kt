@@ -16,6 +16,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +48,7 @@ import com.example.aicodescreening.presentation.screens.SkillDetailScreen
 import com.example.aicodescreening.presentation.screens.SkillsScreen
 import com.example.aicodescreening.presentation.screens.TermsScreen
 import com.example.aicodescreening.presentation.screens.StructureScreen
+import com.example.aicodescreening.presentation.screens.PracticeScreen
 import com.example.aicodescreening.presentation.theme.Background
 
 @Composable
@@ -87,6 +90,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
 @Composable
 private fun ScreenContent(vm: AppViewModel, screen: Screen) {
     val analysis = vm.analysis
+    val practiceState = key(analysis?.id) { rememberSaveableStateHolder() }
     val back: () -> Unit = { vm.back() }
     // Системный диалог «Сохранить как» (Storage Access Framework): разрешения на память не нужны.
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -142,11 +146,22 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
                 onPlaces = { vm.openPlaces() },
                 onComplexPlaces = { vm.openPlaces(PlacesFilter.COMPLEX) },
                 onQuestions = { vm.selectTab(Tab.Questions) },
+                onPractice = { vm.navigate(Screen.Practice) },
                 onStructure = { vm.navigate(Screen.Structure) },
                 onSkills = { vm.navigate(Screen.Skills) },
                 onExportPdf = { pdfLauncher.launch(vm.pdfFileName()) },
                 onNewAnalysis = vm::newAnalysis
             )
+        }
+
+        Screen.Practice -> if (analysis?.result != null) {
+            practiceState.SaveableStateProvider(Screen.Practice.toString()) {
+                PracticeScreen(
+                    result = analysis.result,
+                    onBack = back,
+                    onOpenSource = { vm.navigate(Screen.RelationshipSource(it.id, target = false)) }
+                )
+            }
         }
 
         Screen.Places -> if (analysis?.result != null) {
