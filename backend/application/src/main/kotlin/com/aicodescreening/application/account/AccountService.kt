@@ -9,7 +9,7 @@ import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 
-data class Account(val id: UUID, val email: String, val name: String, val avatar: String)
+data class Account(val id: UUID, val email: String, val name: String, val avatar: String, val avatarPhoto: ByteArray? = null)
 
 data class AccountLogin(val account: Account, val session: CreatedSession, val recoveryCode: String? = null)
 
@@ -20,7 +20,7 @@ interface AccountRepository {
     suspend fun credentials(email: String): AccountCredentials?
     suspend fun attachSession(account: AccountCredentials, session: Session): Boolean
     suspend fun profile(sessionId: UUID): Account?
-    suspend fun updateProfile(sessionId: UUID, name: String, avatar: String): Account?
+    suspend fun updateProfile(sessionId: UUID, name: String, avatar: String, photo: ByteArray?): Account?
     suspend fun currentCredentials(sessionId: UUID): AccountCredentials?
     suspend fun replacePassword(sessionId: UUID, oldHash: String, newHash: String): Boolean
     suspend fun revokeSession(sessionId: UUID)
@@ -64,9 +64,11 @@ class AccountService(
 
     suspend fun profile(sessionId: UUID): Account = repository.profile(sessionId) ?: accountRequired()
 
-    suspend fun updateProfile(sessionId: UUID, name: String, avatar: String): Account {
-        if (avatar !in AVATARS) fail("INVALID_PROFILE", "Выберите один из доступных аватаров.")
-        return repository.updateProfile(sessionId, validName(name), avatar) ?: accountRequired()
+    suspend fun updateProfile(sessionId: UUID, name: String, avatar: String, photo: ByteArray?): Account {
+        if (avatar !in AVATARS || (avatar == "photo") != (photo != null)) {
+            fail("INVALID_PROFILE", "Выберите фотографию или один из доступных цветов.")
+        }
+        return repository.updateProfile(sessionId, validName(name), avatar, photo) ?: accountRequired()
     }
 
     suspend fun changePassword(sessionId: UUID, current: String, replacement: String) {
@@ -134,7 +136,7 @@ class AccountService(
 
     companion object {
         const val TERMS_VERSION = "2026-12-11"
-        private val AVATARS = setOf("violet", "green", "blue", "orange")
+        private val AVATARS = setOf("violet", "green", "blue", "orange", "photo")
         private val EMAIL = Regex("""[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+""")
     }
 }

@@ -33,6 +33,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.utils.io.readAvailable
 import java.util.UUID
+import java.util.Base64
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
@@ -66,8 +67,11 @@ internal fun Route.accountRoutes(accounts: AccountService) {
         }
         put("/v1/account") {
             call.accountResponse {
-                val request = body<ProfileRequest>()
-                respond(accounts.updateProfile(sessionId(), request.name, request.avatar).response())
+                val request = body<ProfileRequest>(48 * 1024)
+                val id = sessionId()
+                accounts.profile(id)
+                val photo = request.avatarPhoto?.let { readAvatarPhoto(it) }
+                respond(accounts.updateProfile(id, request.name, request.avatar, photo).response())
             }
         }
         post("/v1/account/logout") {
@@ -129,7 +133,9 @@ internal suspend inline fun <reified T> ApplicationCall.body(limit: Int = 8192):
 
 internal fun ApplicationCall.sessionId(): UUID = UUID.fromString(checkNotNull(principal<UserIdPrincipal>()).name)
 
-private fun Account.response() = ProfileResponse(id.toString(), email, name, avatar)
+private fun Account.response() = ProfileResponse(
+    id.toString(), email, name, avatar, avatarPhoto?.let { Base64.getEncoder().encodeToString(it) }
+)
 
 private fun AccountLogin.response() = LoginResponse(
     account.response(), SessionResponse(session.sessionId.toString(), session.token, session.expiresAt.toString()), recoveryCode

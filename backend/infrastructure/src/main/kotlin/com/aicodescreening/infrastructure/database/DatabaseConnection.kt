@@ -74,8 +74,10 @@ class DatabaseConnection(
         val configured = environment["ACCOUNT_SECRET_KEY"]?.takeIf { it.isNotBlank() } ?: return null
         val encryption = Base64.getDecoder().decode(configured)
         require(encryption.size == 32) { "ACCOUNT_SECRET_KEY должен содержать 32 байта в Base64." }
-        return PostgresAccountGigaChat(pool, encryption, gigaChatHttpClient(environment["GIGACHAT_CA_CERT"]),
-            environment["GIGACHAT_MODEL"]?.trim()?.takeIf { it.isNotEmpty() } ?: "GigaChat-2-Pro")
+        return PostgresAccountGigaChat(
+            pool, encryption, gigaChatHttpClient(environment["GIGACHAT_CA_CERT"]),
+            environment["GIGACHAT_MODEL"]?.trim()?.takeIf { it.isNotEmpty() } ?: "GigaChat-2-Pro"
+        )
     }
 
     fun analysisRepository(): AnalysisRepository {
@@ -128,4 +130,5 @@ class DatabaseConnection(
     override fun close() {
         pool.close()
     }
+
 }

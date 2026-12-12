@@ -29,6 +29,7 @@ import com.aicodescreening.server.session.sessionRoutes
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.application.log
 import io.ktor.server.application.pluginOrNull
@@ -86,6 +87,7 @@ fun main() {
             module(
                 createSession = createSession,
                 sessionRequestsPerHour = config.sessionRequestsPerHour,
+                trustLocalProxy = config.trustLocalProxy,
                 analysisRepository = analyses,
                 readFile = ReadAnalysisFile(analyses, sources, github),
                 githubConnections = connections,
@@ -136,7 +138,8 @@ fun Application.module(
     gigaChat: GigaChatGateway? = null,
     accounts: AccountService? = null,
     accountHistory: AccountHistory? = null,
-    accountGigaChat: AccountGigaChat? = null
+    accountGigaChat: AccountGigaChat? = null,
+    trustLocalProxy: Boolean = false
 ) {
     log.info("Настройка маршрутов приложения")
 
@@ -144,20 +147,27 @@ fun Application.module(
         json()
     }
 
+    val clientAddress: (ApplicationCall) -> String = { call ->
+        rateLimitAddress(
+            call.request.local.remoteAddress,
+            call.request.headers.getAll("X-Real-IP")?.singleOrNull(),
+            trustLocalProxy
+        )
+    }
     val sessionLimit = RateLimitName("session-creation")
     val gigaChatLimit = RateLimitName("gigachat-check")
     install(RateLimit) {
         register(sessionLimit) {
             rateLimiter(limit = sessionRequestsPerHour, refillPeriod = 1.hours)
-            requestKey { call -> call.request.local.remoteAddress }
+            requestKey { clientAddress(it) }
         }
         register(gigaChatLimit) {
             rateLimiter(limit = 6, refillPeriod = 1.minutes)
-            requestKey { call -> call.request.local.remoteAddress }
+            requestKey { clientAddress(it) }
         }
         register(accountRateLimit) {
             rateLimiter(limit = 12, refillPeriod = 5.minutes)
-            requestKey { call -> call.request.local.remoteAddress }
+            requestKey { clientAddress(it) }
         }
     }
 
@@ -189,7 +199,7 @@ fun Application.module(
             if (call.request.path() in setOf(
                     "/v1/sessions", "/v1/ai/gigachat/check", "/v1/accounts",
                     "/v1/accounts/login", "/v1/accounts/recover", "/v1/account/password",
-                    "/v1/account/gigachat", "/v1/account"
+                    "/v1/account/gigachat", "/v1/account/gigachat/balance", "/v1/account"
                 )
             ) {
                 call.respond(

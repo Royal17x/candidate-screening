@@ -31,6 +31,7 @@ internal object AccountsTable : Table("accounts") {
     val passwordHash = varchar("password_hash", 256)
     val displayName = varchar("display_name", 80)
     val avatar = varchar("avatar", 24)
+    val avatarPhoto = binary("avatar_photo").nullable()
     val terms = varchar("terms_version", 32)
     val acceptedAt = timestampWithTimeZone("accepted_at")
     val recoveryHash = varchar("recovery_hash", 64).nullable()
@@ -79,11 +80,12 @@ internal class PostgresAccounts(private val database: Database) : AccountReposit
         }
     }
 
-    override suspend fun updateProfile(sessionId: UUID, name: String, avatar: String) = query {
+    override suspend fun updateProfile(sessionId: UUID, name: String, avatar: String, photo: ByteArray?) = query {
         val accountId = accountId(sessionId) ?: return@query null
         AccountsTable.update({ AccountsTable.id eq accountId }) {
             it[displayName] = name
             it[AccountsTable.avatar] = avatar
+            it[avatarPhoto] = photo
         }
         AccountsTable.selectAll().where { AccountsTable.id eq accountId }.singleOrNull()?.credentials()?.account
     }
@@ -139,7 +141,10 @@ internal class PostgresAccounts(private val database: Database) : AccountReposit
     }
 
     private fun ResultRow.credentials() = AccountCredentials(
-        Account(this[AccountsTable.id], this[AccountsTable.email], this[AccountsTable.displayName], this[AccountsTable.avatar]),
+        Account(
+            this[AccountsTable.id], this[AccountsTable.email], this[AccountsTable.displayName],
+            this[AccountsTable.avatar], this[AccountsTable.avatarPhoto]
+        ),
         this[AccountsTable.passwordHash]
     )
 

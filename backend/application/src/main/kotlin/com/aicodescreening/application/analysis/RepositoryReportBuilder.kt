@@ -182,30 +182,47 @@ class RepositoryReportBuilder(
             }
         }
         val numberById = editable.mapIndexed { index, question -> question.id to (index + 1) }.toMap()
+        val byNumber = mutableMapOf<Int, AiQuestionDraft>()
+        val acceptedTexts = mutableSetOf<String>()
+        var failure: AiAnalysisException? = null
         for (attempt in 1..2) {
+            val pending = topics.filterNot { it.number in byNumber }
             try {
-                val drafts = ai.questions(topics, settings.level).sortedBy { it.number }
-                if (drafts.map { it.number } != topics.map { it.number } ||
-                    drafts.any { it.text.length !in 10..500 || it.text.any(Char::isISOControl) } ||
-                    drafts.map { it.text.trim().lowercase() }.distinct().size != drafts.size
-                ) {
-                    throw AiAnalysisException("AI_INVALID_RESPONSE")
+                val requested = pending.map { it.number }.toSet()
+                val drafts = ai.questions(pending, settings.level)
+                    .filter { it.number in requested }
+                    .map { draft -> draft.copy(text = draft.text.replace(questionWhitespace, " ").trim()) }
+                    .filter { it.text.length in 10..500 && it.text.none(Char::isISOControl) }
+                    .groupBy { it.number }.toSortedMap().values.mapNotNull { it.singleOrNull() }
+                for (draft in drafts) {
+                    if (acceptedTexts.add(draft.text.lowercase())) byNumber[draft.number] = draft
                 }
-                val byNumber = drafts.associateBy { it.number }
-                return Questions(
-                    questions.map { question ->
-                        val draft = numberById[question.id]?.let(byNumber::get) ?: return@map question
-                        question.copy(text = "${question.evidence.path}:${question.evidence.fromLine}. ${draft.text.trim()}")
-                    },
-                    "READY"
-                )
+                if (byNumber.isEmpty()) throw AiAnalysisException("AI_INVALID_RESPONSE", "NO_VALID_QUESTIONS")
+                if (!gigaChat || byNumber.size == topics.size) break
             } catch (error: AiAnalysisException) {
                 if (error.code == "AI_INVALID_RESPONSE" && attempt == 1) continue
-                warnings += "${error.code}: вопросы подготовлены по правилам анализа."
-                return Questions(questions, "UNAVAILABLE")
+                failure = error
+                break
             }
         }
-        error("Исчерпан цикл попыток AI")
+        if (byNumber.isEmpty()) {
+            val error = checkNotNull(failure)
+            val detail = error.detail?.let { " ($it)" }.orEmpty()
+            warnings += "${error.code}$detail: вопросы подготовлены по правилам анализа."
+            return Questions(questions, "UNAVAILABLE")
+        }
+        val complete = byNumber.size == topics.size
+        if (!complete) {
+            val provider = if (gigaChat) "GigaChat" else "ИИ"
+            warnings += "$provider уточнил ${byNumber.size} из ${topics.size} вопросов. Остальные подготовлены по правилам анализа."
+        }
+        return Questions(
+            questions.map { question ->
+                val draft = numberById[question.id]?.let(byNumber::get) ?: return@map question
+                question.copy(text = "${question.evidence.path}:${question.evidence.fromLine}. ${draft.text}")
+            },
+            if (complete) "READY" else "PARTIAL"
+        )
     }
 
     private fun component(enabled: Boolean, incomplete: Boolean, hasResults: Boolean): String =
@@ -344,6 +361,7 @@ class RepositoryReportBuilder(
 
     private companion object {
         val supportedAiRoles = setOf("ANDROID", "BACKEND", "FRONTEND", "KMP", "MULTIPLATFORM")
+        val questionWhitespace = Regex("[ \\t\\r\\n]+")
         val secretMarker = Regex(
             """(?i)(BEGIN .{0,30}PRIVATE KEY|\b(?:api[_-]?key|client[_-]?secret|password|token)\s*[:=]\s*["']|\b(?:ghp_|github_pat_|sk-)[A-Za-z0-9_-]{12,})"""
         )

@@ -3,11 +3,16 @@ package com.aicodescreening.infrastructure.account
 import com.aicodescreening.application.account.AccountException
 import com.aicodescreening.application.account.AccountGigaChat
 import com.aicodescreening.application.account.PersonalGigaChatStatus
+import com.aicodescreening.application.account.GigaChatBalance
+import com.aicodescreening.application.account.GigaChatDay
+import com.aicodescreening.application.analysis.AiAnalysisException
 import com.aicodescreening.application.analysis.GigaChatGateway
 import com.aicodescreening.infrastructure.ai.GigaChatAnalysisGateway
 import java.net.http.HttpClient
 import java.security.SecureRandom
 import java.sql.Connection
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -26,12 +31,57 @@ internal class PostgresAccountGigaChat(
     private val random = SecureRandom()
 
     override suspend fun status(accountId: UUID): PersonalGigaChatStatus = query { connection ->
-        connection.prepareStatement("SELECT scope, used_tokens FROM account_gigachat WHERE account_id = ?").use { sql ->
+        val today = LocalDate.now(ZoneOffset.UTC)
+        val summary = connection.prepareStatement(
+            """SELECT g.scope, a.gigachat_used_tokens, a.gigachat_token_budget FROM accounts a
+               LEFT JOIN account_gigachat g ON g.account_id = a.id WHERE a.id = ?"""
+        ).use { sql ->
             sql.setObject(1, accountId)
             sql.executeQuery().use { rows ->
-                if (rows.next()) PersonalGigaChatStatus(rows.getString(1), rows.getLong(2))
+                if (rows.next()) PersonalGigaChatStatus(rows.getString(1), rows.getLong(2), rows.getLong(3))
                 else PersonalGigaChatStatus()
             }
+        }
+        val days = connection.prepareStatement(
+            """SELECT usage_day, used_tokens FROM account_gigachat_daily_usage
+               WHERE account_id = ? AND usage_day >= ? ORDER BY usage_day"""
+        ).use { sql ->
+            sql.setObject(1, accountId)
+            sql.setObject(2, today.minusDays(83))
+            sql.executeQuery().use { rows ->
+                buildList { while (rows.next()) add(GigaChatDay(rows.getObject(1, LocalDate::class.java).toString(), rows.getLong(2))) }
+            }
+        }
+        summary.copy(dailyUsage = days, today = today.toString())
+    }
+
+    override suspend fun updateBudget(accountId: UUID, tokens: Long): PersonalGigaChatStatus {
+        if (tokens !in 1..1_000_000_000) {
+            throw AccountException("INVALID_TOKEN_BUDGET", "Введите бюджет от 1 до 1 000 000 000 токенов.")
+        }
+        query { connection ->
+            connection.prepareStatement("UPDATE accounts SET gigachat_token_budget = ? WHERE id = ?").use { sql ->
+                sql.setLong(1, tokens)
+                sql.setObject(2, accountId)
+                sql.executeUpdate()
+            }
+        }
+        return status(accountId)
+    }
+
+    override suspend fun balance(accountId: UUID): List<GigaChatBalance> {
+        val client = query { connection ->
+            connection.prepareStatement("SELECT secret, scope FROM account_gigachat WHERE account_id = ?").use { sql ->
+                sql.setObject(1, accountId)
+                sql.executeQuery().use { rows ->
+                    if (rows.next()) gateway(decrypt(rows.getBytes(1), accountId), rows.getString(2)) else null
+                }
+            }
+        } ?: return emptyList()
+        return try {
+            client.remainingBalance()
+        } catch (_: AiAnalysisException) {
+            emptyList()
         }
     }
 
@@ -74,23 +124,32 @@ internal class PostgresAccountGigaChat(
                 if (!rows.next()) return@query null
                 val accountId = rows.getObject(1, UUID::class.java)
                 val secret = rows.getBytes(2)
-                val nonce = secret.copyOfRange(0, 12)
-                val key = cipher(Cipher.DECRYPT_MODE, nonce, accountId).doFinal(secret, 12, secret.size - 12).decodeToString()
-                gateway(key, rows.getString(3)) { used -> recordUsage(accountId, secret, used) }
+                gateway(decrypt(secret, accountId), rows.getString(3)) { used -> recordUsage(accountId, used) }
             }
         }
     }
 
-    private suspend fun recordUsage(accountId: UUID, secret: ByteArray, used: Long): Unit = query { connection ->
+    private suspend fun recordUsage(accountId: UUID, used: Long): Unit = query { connection ->
         connection.prepareStatement(
-            "UPDATE account_gigachat SET used_tokens = used_tokens + ? WHERE account_id = ? AND secret = ?"
+            """WITH counted AS (
+                   UPDATE accounts SET gigachat_used_tokens = gigachat_used_tokens + ? WHERE id = ? RETURNING id
+               )
+               INSERT INTO account_gigachat_daily_usage (account_id, usage_day, used_tokens)
+               SELECT id, ?, ? FROM counted
+               ON CONFLICT (account_id, usage_day) DO UPDATE
+               SET used_tokens = account_gigachat_daily_usage.used_tokens + EXCLUDED.used_tokens"""
         ).use { sql ->
             sql.setLong(1, used)
             sql.setObject(2, accountId)
-            sql.setBytes(3, secret)
+            sql.setObject(3, LocalDate.now(ZoneOffset.UTC))
+            sql.setLong(4, used)
             sql.executeUpdate()
         }
     }
+
+    private fun decrypt(secret: ByteArray, accountId: UUID): String =
+        cipher(Cipher.DECRYPT_MODE, secret.copyOfRange(0, 12), accountId)
+            .doFinal(secret, 12, secret.size - 12).decodeToString()
 
     private fun gateway(key: String, scope: String, usage: suspend (Long) -> Unit = {}) =
         GigaChatAnalysisGateway(key, scope, model, { true }, http, recordUsage = usage)

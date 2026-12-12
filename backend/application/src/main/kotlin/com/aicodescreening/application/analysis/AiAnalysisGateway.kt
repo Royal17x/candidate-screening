@@ -21,4 +21,4 @@ data class AiQuestionTopic(
 @Serializable
 data class AiQuestionDraft(val number: Int, val text: String)
 
-class AiAnalysisException(val code: String) : RuntimeException(code)
+class AiAnalysisException(val code: String, val detail: String? = null) : RuntimeException(code)
