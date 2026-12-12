@@ -1,5 +1,14 @@
 package com.aicodescreening.infrastructure.database
 
+import com.aicodescreening.application.account.AccountService
+import com.aicodescreening.application.account.AccountHistory
+import com.aicodescreening.application.account.AccountGigaChat
+import com.aicodescreening.application.session.SessionTokens
+import com.aicodescreening.infrastructure.account.Pbkdf2Passwords
+import com.aicodescreening.infrastructure.account.PostgresAccounts
+import com.aicodescreening.infrastructure.account.PostgresAccountHistory
+import com.aicodescreening.infrastructure.account.PostgresAccountGigaChat
+
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.flywaydb.core.Flyway
@@ -58,6 +67,19 @@ class DatabaseConnection(
         return PostgresSessionRepository(database)
     }
 
+    fun accounts(tokens: SessionTokens): AccountService = AccountService(PostgresAccounts(database), Pbkdf2Passwords(), tokens)
+    fun accountHistory(): AccountHistory = PostgresAccountHistory(pool)
+
+    fun accountGigaChat(environment: Map<String, String> = System.getenv()): AccountGigaChat? {
+        val configured = environment["ACCOUNT_SECRET_KEY"]?.takeIf { it.isNotBlank() } ?: return null
+        val encryption = Base64.getDecoder().decode(configured)
+        require(encryption.size == 32) { "ACCOUNT_SECRET_KEY должен содержать 32 байта в Base64." }
+        return PostgresAccountGigaChat(
+            pool, encryption, gigaChatHttpClient(environment["GIGACHAT_CA_CERT"]),
+            environment["GIGACHAT_MODEL"]?.trim()?.takeIf { it.isNotEmpty() } ?: "GigaChat-2-Pro"
+        )
+    }
+
     fun analysisRepository(): AnalysisRepository {
         return PostgresAnalysisRepository(database)
     }
@@ -108,4 +130,5 @@ class DatabaseConnection(
     override fun close() {
         pool.close()
     }
+
 }

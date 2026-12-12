@@ -46,4 +46,22 @@ class ServerConfigTest {
             loadServerConfig(mapOf("SERVER_HOST" to "   "))
         }
     }
+
+    @Test
+    fun requiresLoopbackForTrustedProxy() {
+        assertFailsWith<IllegalArgumentException> {
+            loadServerConfig(mapOf("SERVER_HOST" to "0.0.0.0", "SERVER_TRUST_LOCAL_PROXY" to "true"))
+        }
+    }
+
+    @Test
+    fun usesProxyAddressOnlyWhenTrustedAndValid() {
+        val local = "127.0.0.1"
+        val direct = "192.0.2.10"
+        assertEquals(direct, rateLimitAddress(direct, "192.0.2.20", true))
+        assertEquals(local, rateLimitAddress(local, "192.0.2.20", false))
+        assertEquals(local, rateLimitAddress(local, "192.0.2.20, 198.51.100.10", true))
+        assertEquals("192.0.2.20", rateLimitAddress(local, "192.0.2.20", true))
+        assertEquals("2001:db8:0:0:0:0:0:1", rateLimitAddress(local, "2001:db8::1", true))
+    }
 }

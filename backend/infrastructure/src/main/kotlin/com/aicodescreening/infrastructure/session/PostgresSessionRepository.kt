@@ -12,6 +12,7 @@ import com.aicodescreening.application.session.ActiveSessionRepository
 import java.time.Instant
 import java.util.UUID
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.update
 
@@ -42,7 +43,7 @@ internal class PostgresSessionRepository(
         transaction(db = database) {
             val row = SessionsTable
                 .select(SessionsTable.id, SessionsTable.lastActivityAt, SessionsTable.expiresAt)
-                .where { SessionsTable.tokenHash eq tokenHash }
+                .where { (SessionsTable.tokenHash eq tokenHash) and (SessionsTable.revoked eq false) }
                 .forUpdate()
                 .singleOrNull()
                 ?: return@transaction null

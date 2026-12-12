@@ -140,6 +140,65 @@ class RepositoryReportBuilderTest {
         assertTrue(report.questions.any { it.text.startsWith("src/main/kotlin/App.kt:2.") })
     }
 
+    @Test
+    fun keepsValidGigaChatQuestionsWhenOtherDraftsAreMissingOrInvalid() = runTest {
+        val files = mapOf(
+            "src/main/kotlin/App.kt" to "package test\nsuspend fun load() = fetch()",
+            "src/main/kotlin/Tasks.kt" to "package test\nsuspend fun update() = store()"
+        )
+        val requestedNumbers = mutableListOf<List<Int>>()
+        val gigaChat = object : GigaChatGateway {
+            override suspend fun checkConnection() = Unit
+            override suspend fun questions(topics: List<AiQuestionTopic>, level: String): List<AiQuestionDraft> {
+                requestedNumbers += topics.map { it.number }
+                return if (requestedNumbers.size == 1) {
+                    listOf(
+                        AiQuestionDraft(topics.first().number, "Как гарантировать\nотмену фоновой операции?"),
+                        AiQuestionDraft(topics.last().number, "Коротко")
+                    )
+                } else {
+                    topics.map { AiQuestionDraft(it.number, "Коротко") }
+                }
+            }
+        }
+        val settings = ReportSettings(roleProfile = "ANDROID", aiConsent = ReportConsent(true, "2"))
+        val report = analyze(files, settings, gigaChat)
+
+        assertEquals("PARTIAL", report.components["aiEnrichment"])
+        assertEquals(1, report.questions.count { it.text.contains("Как гарантировать отмену") })
+        assertTrue(report.questions.none { it.text.contains("Коротко") })
+        assertTrue(requestedNumbers.first().size >= 2)
+        assertEquals(requestedNumbers.first().drop(1), requestedNumbers.last())
+    }
+
+    @Test
+    fun fillsMissingGigaChatQuestionsWithoutReplacingAcceptedOnes() = runTest {
+        val files = (1..4).associate { number ->
+            "src/main/kotlin/Task$number.kt" to "package test\nsuspend fun load$number() = fetch()"
+        }
+        val requestedNumbers = mutableListOf<List<Int>>()
+        val gigaChat = object : GigaChatGateway {
+            override suspend fun checkConnection() = Unit
+            override suspend fun questions(topics: List<AiQuestionTopic>, level: String): List<AiQuestionDraft> {
+                requestedNumbers += topics.map { it.number }
+                return if (requestedNumbers.size == 1) {
+                    listOf(AiQuestionDraft(2, "Как убедиться, что операция отменяется?"))
+                } else {
+                    topics.map { AiQuestionDraft(it.number, "Как протестировать операцию ${it.number} при ошибке?") } +
+                        AiQuestionDraft(2, "Лишний вопрос из второго ответа?")
+                }
+            }
+        }
+        val settings = ReportSettings(roleProfile = "ANDROID", aiConsent = ReportConsent(true, "2"))
+        val report = analyze(files, settings, gigaChat)
+
+        assertEquals(listOf(listOf(1, 2, 3, 4), listOf(1, 3, 4)), requestedNumbers)
+        assertEquals("READY", report.components["aiEnrichment"])
+        assertEquals(3, report.questions.count { "Как протестировать операцию" in it.text })
+        assertEquals(1, report.questions.count { "Как убедиться" in it.text })
+        assertTrue(report.questions.none { "Лишний вопрос" in it.text })
+    }
+
     private suspend fun analyze(
         files: Map<String, String>,
         settings: ReportSettings = ReportSettings(),

@@ -10,6 +10,8 @@ internal object SessionsTable : Table("sessions") {
     val createdAt = timestampWithTimeZone("created_at")
     val lastActivityAt = timestampWithTimeZone("last_activity_at")
     val expiresAt = timestampWithTimeZone("expires_at")
+    val accountId = javaUUID("account_id").nullable()
+    val revoked = bool("revoked").default(false)
 
     override val primaryKey = PrimaryKey(id)
 }

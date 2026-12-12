@@ -7,6 +7,8 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpTimeoutException
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -20,6 +22,26 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class GigaChatAnalysisGatewayTest {
+    @Test
+    fun retriesOnlyConnectionTimeouts() {
+        var attempts = 0
+        val answer = retryGigaChatConnect {
+            if (++attempts < 3) throw HttpConnectTimeoutException("Connection unavailable")
+            "ready"
+        }
+        assertEquals("ready", answer)
+        assertEquals(3, attempts)
+
+        attempts = 0
+        assertFailsWith<HttpTimeoutException> {
+            retryGigaChatConnect {
+                attempts++
+                throw HttpTimeoutException("Response was not received")
+            }
+        }
+        assertEquals(1, attempts)
+    }
+
     @Test
     fun usesPersonalScopeAndReusesTokenForGeneration() = runBlocking {
         val oauthRequests = AtomicInteger()
@@ -46,17 +68,65 @@ class GigaChatAnalysisGatewayTest {
                 "launch" in userInput && "ANDROID" in userInput
             call.reply(
                 if (valid) 200 else 400,
-                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"questions\":[{\"number\":1,\"text\":\"Когда отменяется корутина?\"}]}"}}]}"""
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"questions\":[{\"number\":1,\"text\":\"Когда отменяется корутина?\"}]}"} }],"usage":{"total_tokens":193}}"""
             )
         }
         server.start()
         try {
-            val gateway = gateway(server) { tokens -> tokens == 12_000L }
+            val recorded = mutableListOf<Long>()
+            val gateway = gateway(server, recordUsage = { recorded += it }) { tokens -> tokens == 12_000L }
             gateway.checkConnection()
             val result = gateway.questions(listOf(AiQuestionTopic(1, "ASYNC", "ANDROID", "launch { run() }")), "MIDDLE")
             assertEquals(1, result.single().number)
             assertTrue("корутина" in result.single().text)
             assertEquals(1, oauthRequests.get())
+            assertEquals(listOf(193L), recorded)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun retriesModelCheckOnceAfterATemporaryFailure() = runBlocking {
+        val modelRequests = AtomicInteger()
+        val oauthRequests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/oauth") { call ->
+            oauthRequests.incrementAndGet()
+            val expires = Instant.now().plusSeconds(1_800).toEpochMilli()
+            call.reply(200, """{"access_token":"test-access","expires_at":$expires}""")
+        }
+        server.createContext("/v1/models") { call ->
+            if (modelRequests.incrementAndGet() == 1) call.reply(503, "{}")
+            else call.reply(200, """{"data":[{"id":"GigaChat-2-Pro"}]}""")
+        }
+        server.start()
+        try {
+            gateway(server) { false }.checkConnection()
+            assertEquals(2, modelRequests.get())
+            assertEquals(1, oauthRequests.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun readsProviderBalanceWithoutRecordingAnyConsumption() = runBlocking {
+        val recorded = mutableListOf<Long>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/oauth") { call ->
+            val expires = Instant.now().plusSeconds(1_800).toEpochMilli()
+            call.reply(200, """{"access_token":"test-access","expires_at":$expires}""")
+        }
+        server.createContext("/v1/balance") { call ->
+            call.reply(200, """{"balance":[{"usage":"GigaChat-2-Pro","value":750}]}""")
+        }
+        server.start()
+        try {
+            val entry = gateway(server, recordUsage = { recorded += it }) { false }.remainingBalance().single()
+            assertEquals("GigaChat-2-Pro", entry.model)
+            assertEquals(750L, entry.tokens)
+            assertTrue(recorded.isEmpty())
         } finally {
             server.stop(0)
         }
@@ -75,11 +145,15 @@ class GigaChatAnalysisGatewayTest {
         }
     }
 
-    private fun gateway(server: HttpServer, reserve: suspend (Long) -> Boolean): GigaChatAnalysisGateway {
+    private fun gateway(
+        server: HttpServer,
+        recordUsage: suspend (Long) -> Unit = {},
+        reserve: suspend (Long) -> Boolean
+    ): GigaChatAnalysisGateway {
         val base = "http://127.0.0.1:${server.address.port}"
         return GigaChatAnalysisGateway(
             "test-auth", "GIGACHAT_API_PERS", "GigaChat-2-Pro", reserve, HttpClient.newHttpClient(),
-            URI.create("$base/oauth"), URI.create("$base/v1/")
+            URI.create("$base/oauth"), URI.create("$base/v1/"), recordUsage
         )
     }
 
