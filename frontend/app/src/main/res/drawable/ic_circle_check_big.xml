@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Экспорт из Figma-макета AI Code Screening -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <path
+        android:pathData="M25.4334 11.6669C25.9662 14.2818 25.5865 17.0002 24.3576 19.369C23.1286 21.7378 21.1248 23.6136 18.6802 24.6838C16.2356 25.7539 13.498 25.9537 10.9239 25.2497C8.34986 24.5457 6.09495 22.9805 4.53522 20.8152C2.97548 18.6499 2.2052 16.0154 2.35284 13.3509C2.50047 10.6864 3.55709 8.15302 5.34649 6.17328C7.13589 4.19354 9.54991 2.88708 12.186 2.47178C14.822 2.05647 17.5208 2.55742 19.8322 3.89108M10.4993 12.833L13.9993 16.333L25.666 4.66636"
+        android:strokeColor="#1D6B4B"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

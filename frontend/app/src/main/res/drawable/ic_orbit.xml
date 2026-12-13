@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Экспорт из Figma-макета AI Code Screening (кольцо вокруг логотипа) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="184dp"
+    android:height="184dp"
+    android:viewportWidth="184"
+    android:viewportHeight="184">
+    <path
+        android:pathData="M92,8 A84,84 0 1,1 91.99,8 Z"
+        android:strokeColor="#5B5992"
+        android:strokeAlpha="0.16"
+        android:strokeWidth="16"
+        android:fillColor="#00000000" />
+</vector>
