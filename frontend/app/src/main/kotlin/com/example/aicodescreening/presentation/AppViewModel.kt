@@ -106,6 +106,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     val currentScreen: Screen get() = backStack.last()
+    val isFirstRunAccount: Boolean get() = backStack.first() == Screen.Onboarding && currentScreen == Screen.Account
     val canGoBack: Boolean get() = backStack.size > 1
     val showReportTabs: Boolean get() = Screen.Result in backStack
     val willRecalculateReport: Boolean get() = currentReportSettings()?.let { it != settings } == true
@@ -122,7 +123,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         history = emptyList()
         notes = emptyMap()
         interview = InterviewReview()
-        val screen = currentScreen.takeIf { it == Screen.Account || it == Screen.Onboarding }
+        if (backStack.first() == Screen.Onboarding) return
+        val screen = currentScreen.takeIf { it == Screen.Account }
         backStack = listOf(Screen.NewAnalysis) + listOfNotNull(screen)
     }
 
@@ -184,9 +186,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         message = null
     }
 
+    fun startOnboardingAccount() {
+        if (account == null || account.profile != null) {
+            finishOnboarding()
+        } else {
+            navigate(Screen.Account)
+        }
+    }
+
     fun finishOnboarding() {
         prefs.onboardingDone = true
-        backStack = listOf(Screen.Onboarding, Screen.NewAnalysis)
+        backStack = listOf(Screen.NewAnalysis)
     }
 
     // ---------- Форма «Новый анализ» и настройки ----------

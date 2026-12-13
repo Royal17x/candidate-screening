@@ -83,10 +83,6 @@ android {
         release {
             buildConfigField("String", "GITHUB_TOKEN", "\"\"")
             buildConfigField("String", "LLM_API_KEY", "\"\"")
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
         }
     }
     compileOptions {

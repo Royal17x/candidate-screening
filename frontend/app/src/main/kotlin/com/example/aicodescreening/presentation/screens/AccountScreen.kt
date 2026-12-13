@@ -79,14 +79,15 @@ import kotlinx.coroutines.launch
 internal fun AccountScreen(
     state: AccountState,
     onBack: () -> Unit,
+    onGuest: () -> Unit,
     onTerms: () -> Unit,
     onPrivacy: () -> Unit,
     onGigaChat: () -> Unit
 ) {
-    AccountPage("Личный кабинет", onBack) {
+    AccountPage(if (state.profile == null) "Вход в аккаунт" else "Личный кабинет", onBack) {
         val account = state.profile
         if (account == null) {
-            AccountForm(state, onBack, onTerms, onPrivacy)
+            AccountForm(state, onGuest, onTerms, onPrivacy)
         } else {
             ProfileContent(account, state, onGigaChat)
         }

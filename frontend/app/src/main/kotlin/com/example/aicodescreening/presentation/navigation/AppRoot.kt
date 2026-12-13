@@ -97,7 +97,7 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         if (uri != null) vm.exportPdf(uri)
     }
     when (screen) {
-        Screen.Onboarding -> OnboardingScreen(onStart = vm::finishOnboarding)
+        Screen.Onboarding -> OnboardingScreen(onStart = vm::startOnboardingAccount)
 
         Screen.NewAnalysis -> NewAnalysisScreen(
             repositoryUrl = vm.repositoryUrl,
@@ -114,7 +114,18 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         )
 
         Screen.Account -> vm.account?.let { account ->
-            AccountScreen(account, back, { vm.navigate(Screen.Terms) }, { vm.navigate(Screen.Privacy) }) {
+            if (vm.isFirstRunAccount) {
+                LaunchedEffect(account.profile, account.recoveryCode) {
+                    if (account.profile != null && account.recoveryCode == null) vm.finishOnboarding()
+                }
+            }
+            AccountScreen(
+                account,
+                back,
+                onGuest = if (vm.isFirstRunAccount) vm::finishOnboarding else back,
+                onTerms = { vm.navigate(Screen.Terms) },
+                onPrivacy = { vm.navigate(Screen.Privacy) }
+            ) {
                 account.loadGigaChat()
                 vm.navigate(Screen.AccountGigaChat)
             }
