@@ -38,7 +38,11 @@ internal fun prioritizeRepositorySources(
         .sortedWith(compareBy<RepositoryTreeEntry>({ !entryPoint.containsMatchIn(it.path) }, { it.path }))
         .groupBy { "/${it.path}".substringBefore("/src/main/") }
     val moduleSamples = kotlinSources.values.map { it.first() }
-    val remaining = code.sortedBy { it.path }
+    val remaining = code.sortedWith(compareBy<RepositoryTreeEntry>(
+        { "/src/main/" !in "/${it.path}" },
+        { !entryPoint.containsMatchIn(it.path) },
+        { it.path }
+    ))
     // Reserve room for production source files even in projects with many build scripts.
     return (orderedManifests.take(6) + moduleSamples + orderedManifests.drop(6) + remaining)
         .distinctBy { it.path }

@@ -183,7 +183,7 @@ class PostgresAnalysisJobRepositoryTest {
                 assertNull(analyses.findByOwnerAndId(ownerId, next.id))
 
                 DriverManager.getConnection(config.jdbcUrl, config.user, config.password).use { connection ->
-                    connection.prepareStatement("UPDATE analyses SET expires_at = now() WHERE id = ?").use { statement ->
+                    connection.prepareStatement("UPDATE analyses SET expires_at = now() - INTERVAL '1 hour' WHERE id = ?").use { statement ->
                         statement.setObject(1, created.analysis.id)
                         assertEquals(1, statement.executeUpdate())
                     }

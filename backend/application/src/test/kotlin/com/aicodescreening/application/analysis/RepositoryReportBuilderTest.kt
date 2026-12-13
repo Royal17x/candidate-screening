@@ -199,6 +199,39 @@ class RepositoryReportBuilderTest {
         assertTrue(report.questions.none { "Лишний вопрос" in it.text })
     }
 
+    @Test
+    fun prioritizesMainCodeAndSendsDifferentTopicsToGigaChat() = runTest {
+        val tests = (1..18).associate { index ->
+            "app/src/androidTest/kotlin/Sample${index}Test.kt" to "package test\nsuspend fun test$index() = run()"
+        }
+        val sources = mapOf(
+            "app/src/main/kotlin/TaskRepository.kt" to "package app\nsuspend fun getTasks() = load()",
+            "app/src/main/kotlin/TaskService.kt" to "package app\nsuspend fun refresh() = load()",
+            "app/src/main/kotlin/ApiRoutes.kt" to "package app\nfun routes() = routing { load() }",
+            "app/src/main/kotlin/TaskStore.kt" to "package app\nfun save() = transaction { store() }",
+            "app/src/main/kotlin/TaskSync.kt" to "package app\nsuspend fun sync() = upload()",
+            "app/src/main/kotlin/TaskCleanup.kt" to "package app\nfun cleanup() = transaction { removeOldTasks() }",
+            "settings.gradle.kts" to "include(\"app\")",
+            "app/build.gradle.kts" to "plugins { kotlin(\"jvm\") }"
+        )
+        val requested = mutableListOf<AiQuestionTopic>()
+        val gigaChat = object : GigaChatGateway {
+            override suspend fun checkConnection() = Unit
+            override suspend fun questions(topics: List<AiQuestionTopic>, level: String): List<AiQuestionDraft> {
+                requested += topics
+                return topics.map { AiQuestionDraft(it.number, "Как проверить указанную операцию ${it.number}?") }
+            }
+        }
+        val settings = ReportSettings(roleProfile = "BACKEND", aiConsent = ReportConsent(true, "2"))
+        val report = analyze(tests + sources, settings, gigaChat)
+
+        assertTrue(report.questions.first().evidence.path.contains("/src/main/"))
+        assertEquals(setOf("ASYNC", "API", "DATA"), requested.take(3).map { it.topic }.toSet())
+        assertEquals(6, requested.size)
+        assertTrue(requested.none { "suspend fun test" in it.excerpt.orEmpty() })
+        assertEquals("READY", report.components["aiEnrichment"])
+    }
+
     private suspend fun analyze(
         files: Map<String, String>,
         settings: ReportSettings = ReportSettings(),

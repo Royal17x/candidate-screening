@@ -82,7 +82,7 @@ class RepositoryReportBuilder(
             emptyMap()
         }
         val ranked = if (options.analyzeKeyPlaces) {
-            (links.keys + keyPlaces(sources, settings.roleProfile)).take(12)
+            keyPlaces(sources, settings.roleProfile).take(12 - links.size) + links.keys
         } else {
             emptyList()
         }
@@ -166,9 +166,13 @@ class RepositoryReportBuilder(
             warnings += "AI_NOT_CONFIGURED: вопросы подготовлены по правилам анализа."
             return Questions(questions, "UNAVAILABLE")
         }
-        val editable = questions.filterNot { it.keyPlaceId in relationshipPlaceIds }
+        val eligible = questions.filterNot { it.keyPlaceId in relationshipPlaceIds }
             .filter { !gigaChat || it.sourceType == "CODE" && it.evidence.lines.none(secretMarker::containsMatchIn) }
-            .take(if (gigaChat) 4 else 6)
+        val editable = if (gigaChat) {
+            (eligible.distinctBy { it.topic } + eligible).distinctBy { it.id }.take(6)
+        } else {
+            eligible.take(6)
+        }
         if (editable.isEmpty()) return Questions(questions, "EMPTY")
         val role = settings.roleProfile.uppercase().takeIf { it in supportedAiRoles } ?: "GENERAL"
         val topics = editable.mapIndexed { index, question ->
@@ -327,9 +331,10 @@ class RepositoryReportBuilder(
             "DATA" -> "Как здесь читаются или изменяются данные и что гарантирует согласованность?"
             else -> "Когда эта операция начинается и как она завершается или отменяется?"
         }
-        val followUp = when (level) {
-            "JUNIOR" -> ""
-            "SENIOR" -> " Какие ограничения появятся при росте нагрузки и как их проверить?"
+        val followUp = when {
+            relationship != null -> ""
+            level == "JUNIOR" -> ""
+            level == "SENIOR" -> " Какие ограничения появятся при росте нагрузки и как их проверить?"
             else -> " Какой тест подтвердит поведение при ошибке?"
         }
         return InterviewQuestion(
@@ -382,7 +387,7 @@ class RepositoryReportBuilder(
             PlaceRule("UI-01", "UI", "Структура интерфейса", Regex("@Composable|<(html|main|form|section|nav)(?:\\s|>)", RegexOption.IGNORE_CASE)),
             PlaceRule("STATE-01", "STATE", "Обновление состояния", Regex("\\b(useState|useReducer|MutableStateFlow|mutableStateOf|rememberSaveable)\\b")),
             PlaceRule("API-01", "API", "Граница API", Regex("routing\\s*\\{|\\b(fetch|axios)\\s*\\(|\\b(post|get|put|delete)\\s*\\(\\s*[\"']/")),
-            PlaceRule("DATA-01", "DATA", "Доступ к данным", Regex("transaction\\s*\\(|\\bSELECT\\s+.+\\s+FROM\\s+|\\b(RoomDatabase|EntityManager)\\b")),
+            PlaceRule("DATA-01", "DATA", "Доступ к данным", Regex("\\btransaction\\s*[(\\{]|\\bSELECT\\s+.+\\s+FROM\\s+|\\b(RoomDatabase|EntityManager)\\b")),
             PlaceRule("ASYNC-01", "ASYNC", "Асинхронная операция", Regex("\\b(suspend fun|async function|coroutineScope|launch|await)\\b"))
         )
     }
