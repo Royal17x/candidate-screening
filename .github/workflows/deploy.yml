@@ -1,0 +1,97 @@
+name: Обновление сервера
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Обновить рабочий сервер. Без отметки проверяется только пакет.
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: screening-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Найти пакет после успешного CI
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_id: ${{ steps.ci.outputs.run_id }}
+
+    steps:
+      - name: Найти успешную проверку текущего коммита main
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run_id=$(gh run list --workflow ci.yml --branch main --event push \
+            --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId \
+            --jq '.[0].databaseId // empty')
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo 'У текущего коммита main пока нет успешной проверки с пакетом сервера.' >&2
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Скачать и проверить пакет
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CI_RUN_ID: ${{ steps.ci.outputs.run_id }}
+        run: |
+          gh run download "$CI_RUN_ID" --name "server-$GITHUB_SHA" --dir "$RUNNER_TEMP/server-package"
+          cd "$RUNNER_TEMP/server-package"
+          sha256sum --check server.tar.gz.sha256
+
+  production:
+    name: Установить сервер и проверить запуск
+    if: inputs.deploy
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production
+
+    steps:
+      - name: Скачать проверенный пакет
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CI_RUN_ID: ${{ needs.package.outputs.run_id }}
+        run: |
+          gh run download "$CI_RUN_ID" --name "server-$GITHUB_SHA" --dir "$RUNNER_TEMP/server-package"
+          cd "$RUNNER_TEMP/server-package"
+          sha256sum --check server.tar.gz.sha256
+
+      - name: Передать пакет на VPS
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${DEPLOY_HOST:?Задайте DEPLOY_HOST в окружении production}"
+          : "${DEPLOY_USER:?Задайте DEPLOY_USER в окружении production}"
+          : "${DEPLOY_SSH_KEY:?Задайте DEPLOY_SSH_KEY в окружении production}"
+          : "${DEPLOY_KNOWN_HOSTS:?Задайте DEPLOY_KNOWN_HOSTS в окружении production}"
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_USER" != root ]]
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+            -l "$DEPLOY_USER" "$DEPLOY_HOST" \
+            'sudo -n /usr/local/sbin/deploy-candidate-screening' \
+            < "$RUNNER_TEMP/server-package/server.tar.gz"

@@ -88,4 +88,21 @@ jobs:
         run: bash ./gradlew --no-daemon check
 
       - name: Собрать сервер и общие модули
-        run: bash ./gradlew --no-daemon assemble
+        run: bash ./gradlew --no-daemon assemble :backend:server:installDist
+
+      - name: Подготовить пакет сервера
+        run: |
+          mkdir -p "$RUNNER_TEMP/server-package"
+          chmod -R a+rX backend/server/build/install/server
+          tar -czf "$RUNNER_TEMP/server-package/server.tar.gz" -C backend/server/build/install server
+          cd "$RUNNER_TEMP/server-package"
+          sha256sum server.tar.gz > server.tar.gz.sha256
+
+      - name: Сохранить пакет сервера
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v6
+        with:
+          name: server-${{ github.sha }}
+          path: ${{ runner.temp }}/server-package/
+          if-no-files-found: error
+          retention-days: 30
