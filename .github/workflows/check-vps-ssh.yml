@@ -1,0 +1,51 @@
+name: Проверка SSH к VPS
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ssh:
+    name: Проверить вход без команды на сервере
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: production
+    steps:
+      - name: Подключиться по SSH и закрыть соединение
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${DEPLOY_HOST:?Задайте DEPLOY_HOST в production}"
+          : "${DEPLOY_USER:?Задайте DEPLOY_USER в production}"
+          : "${DEPLOY_SSH_KEY:?Задайте DEPLOY_SSH_KEY в production}"
+          : "${DEPLOY_KNOWN_HOSTS:?Задайте DEPLOY_KNOWN_HOSTS в production}"
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_USER" != root ]]
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          socket="$ssh_dir/control"
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          cleanup() {
+            if [[ -S "$socket" ]]; then
+              ssh -F /dev/null -S "$socket" -O exit "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$ssh_dir"
+          }
+          trap cleanup EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ssh -F /dev/null -f -N -T -M -S "$socket" -i "$ssh_dir/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
+            -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 -o ConnectionAttempts=1 "$target"
+          ssh -F /dev/null -S "$socket" -O check "$target"
+          ssh -F /dev/null -S "$socket" -O exit "$target"
+          echo 'Вход по SSH прошёл. Соединение закрыто без запуска команды на VPS.'
