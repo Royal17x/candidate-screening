@@ -1,0 +1,91 @@
+name: Проверка проекта
+
+on:
+  pull_request:
+    branches: [main, frontend]
+  push:
+    branches: [main, frontend]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - directory: frontend
+            name: Android-приложение
+          - directory: android
+            name: Стартовый Android-модуль
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v6
+
+      - name: Настроить Java 25 и кэш Gradle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-dependency-path: |
+            ${{ matrix.directory }}/**/*.gradle.kts
+            ${{ matrix.directory }}/gradle/libs.versions.toml
+            ${{ matrix.directory }}/gradle/wrapper/gradle-wrapper.properties
+            ${{ matrix.directory }}/gradle/gradle-daemon-jvm.properties
+
+      - name: Настроить Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Установить платформу и инструменты сборки
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Запустить тесты приложения
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Проверить код и ресурсы Android Lint
+        run: bash ./gradlew --no-daemon :app:lintDebug
+
+      - name: Собрать отладочный APK
+        run: bash ./gradlew --no-daemon :app:assembleDebug
+
+  backend:
+    name: Сервер и база данных
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v6
+
+      - name: Настроить Java 21 и кэш Gradle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            *.gradle.kts
+            backend/**/*.gradle.kts
+            contracts/**/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+
+      - name: Запустить тесты сервера, включая проверку с PostgreSQL
+        run: bash ./gradlew --no-daemon check
+
+      - name: Собрать сервер и общие модули
+        run: bash ./gradlew --no-daemon assemble
