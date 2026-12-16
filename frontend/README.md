@@ -101,7 +101,7 @@ llm.model=claude-sonnet-5-5
 
 1. В GitHub откройте **Settings → Environments → android-release**. В **Environment secrets** добавьте `ANDROID_KEYSTORE_BASE64` (исходный файл `.jks` в Base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` и `ANDROID_KEY_PASSWORD`. Для обновления приложения нужен ключ, которым подписан APK версии `v1.0.0`.
 2. На актуальном коммите `main` создайте и отправьте новый тег, например `git tag v1.0.1` и `git push origin v1.0.1`. Сборка берёт адреса из [hosted.properties](config/hosted.properties) и повышает номер версии Android по тегу. Для `v1.0.1` это `versionCode 2`.
-3. Дождитесь зелёного запуска **Выпуск Android**. В **Releases** откройте черновик, проверьте подписанный APK и нажмите **Publish release**, когда версия готова к публикации.
+3. Дождитесь зелёного запуска **Выпуск Android**. GitHub опубликует подписанный APK в **Releases**.
 
 ### Панель с микрофоном и смайликом в эмуляторе
 

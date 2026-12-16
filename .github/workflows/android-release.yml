@@ -103,7 +103,7 @@ jobs:
           retention-days: 1
 
   release:
-    name: Подписать APK и создать черновик релиза
+    name: Подписать APK и опубликовать релиз
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
@@ -148,10 +148,10 @@ jobs:
             "$RUNNER_TEMP/release/AI-Code-Screening-$VERSION_NAME.apk" \
             dd66791d93f38068dbb26cafac0a168ef100b3d4587088c4ee0ed6f27bb1fbe0
 
-      - name: Прикрепить подписанный APK к черновику
+      - name: Опубликовать релиз с подписанным APK
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ needs.build.outputs.version_name }}
         run: |
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/AI-Code-Screening-$VERSION_NAME.apk" \
-            --verify-tag --draft --generate-notes --title "AI Code Screening $VERSION_NAME"
+            --verify-tag --generate-notes --title "AI Code Screening $VERSION_NAME"
