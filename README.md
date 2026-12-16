@@ -46,4 +46,8 @@
 
 Откройте вкладку **Checks** в pull request. Там отдельно видны тесты Android, Android Lint, сборка APK и проверки сервера с PostgreSQL. После успешной проверки `main` GitHub сохраняет пакет сервера в разделе **Artifacts**.
 
+Чтобы установить версию из pull request, откройте запуск **Проверка проекта** и скачайте **android-debug-apk** в разделе **Artifacts**. Распакуйте ZIP и установите `app-debug.apk`. У тестовой сборки своя подпись, поэтому для установки поверх версии из RuStore или Releases потребуется сначала удалить её с устройства.
+
+Новую версию для [GitHub Releases](https://github.com/Royal17x/candidate-screening/releases) собирает [сценарий выпуска Android](frontend/README.md#выпуск-в-github-releases).
+
 Обновление VPS запускается вручную из **Actions → Обновление сервера → Run workflow**. Без отметки `deploy` можно проверить, что пакет для текущего коммита доступен. Для установки нужна предварительная [настройка VPS и окружения GitHub](docs/deployment.md).

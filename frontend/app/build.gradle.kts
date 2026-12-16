@@ -17,8 +17,8 @@ android {
         applicationId = "com.example.aicodescreening"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = providers.gradleProperty("releaseVersionCode").map(String::toInt).getOrElse(1)
+        versionName = providers.gradleProperty("releaseVersionName").getOrElse("1.0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
