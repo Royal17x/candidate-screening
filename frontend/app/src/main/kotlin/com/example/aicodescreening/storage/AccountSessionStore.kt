@@ -13,8 +13,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.serialization.json.Json
 
-internal class AccountSessionStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "account-session"))
+internal class AccountSessionStore(sessionFile: File) {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "account-session"))
+
+    private val file = AtomicFile(sessionFile)
     private val alias = "screening-account-session"
 
     fun read(): BackendSession? {
