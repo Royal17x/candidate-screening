@@ -2,7 +2,6 @@ name: Проверка проекта
 
 on:
   pull_request:
-    branches: [main, frontend]
   push:
     branches: [main, frontend]
   workflow_dispatch:
