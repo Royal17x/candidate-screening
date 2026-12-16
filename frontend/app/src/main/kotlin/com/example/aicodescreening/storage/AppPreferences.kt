@@ -1,6 +1,7 @@
 package com.example.aicodescreening.storage
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.example.aicodescreening.model.AnalysisFactors
 import com.example.aicodescreening.model.AnalysisSettings
@@ -9,8 +10,8 @@ import com.example.aicodescreening.model.Roles
 import com.example.aicodescreening.model.ThemeMode
 
 /** Локальные настройки: пройден ли онбординг, последняя ссылка и параметры анализа. */
-class AppPreferences(context: Context) {
-    private val prefs = context.getSharedPreferences("ai_code_screening", Context.MODE_PRIVATE)
+class AppPreferences internal constructor(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences("ai_code_screening", Context.MODE_PRIVATE))
 
     var onboardingDone: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING, false)

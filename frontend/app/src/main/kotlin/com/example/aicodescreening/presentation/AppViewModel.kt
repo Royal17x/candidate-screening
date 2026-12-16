@@ -53,16 +53,30 @@ import kotlinx.coroutines.withContext
 /** Ошибка запуска, которую показываем под полем ссылки на экране «Новый анализ». */
 data class StartProblem(val message: String, val example: String? = null)
 
-class AppViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefs = AppPreferences(application)
+class AppViewModel internal constructor(
+    application: Application,
+    analyzer: RepositoryAnalyzer?,
+    private val prefs: AppPreferences,
+    private val historyStore: HistoryStore,
+    backendUrl: String,
+    accountSessionStore: AccountSessionStore
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(
+        application,
+        null,
+        AppPreferences(application),
+        HistoryStore(File(application.filesDir, "history")),
+        BuildConfig.BACKEND_URL,
+        AccountSessionStore(application)
+    )
+
     private val github = GitHubRestClient(io = Dispatchers.IO, token = BuildConfig.GITHUB_TOKEN.ifBlank { null })
 
-    private val api = BuildConfig.BACKEND_URL.takeIf { it.isNotBlank() }?.let(::BackendApi)
-    internal val account = api?.let { AccountState(it, AccountSessionStore(application), viewModelScope, ::accountChanged) }
+    private val api = backendUrl.takeIf { it.isNotBlank() }?.let(::BackendApi)
+    internal val account = api?.let { AccountState(it, accountSessionStore, viewModelScope, ::accountChanged) }
     private val server = api?.let { ServerAnalysisEngine(it, github) { account?.session } }
-    private val engine = createRepositoryAnalyzer(server, github)
+    private val engine = analyzer ?: createRepositoryAnalyzer(server, github)
     private var analysisJob: Job? = null
-    private val historyStore = HistoryStore(File(application.filesDir, "history"))
     private val saveLock = Mutex()
     private var analysisLaunchSettings: AnalysisSettings? = null
     private var reportBeforeRecalculation: HistoryRecord? = null

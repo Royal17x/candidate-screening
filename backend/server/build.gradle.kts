@@ -28,5 +28,6 @@ dependencies {
     implementation(libs.ktor.server.auth)
 
     testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.testcontainers.postgresql)
     testImplementation(kotlin("test-junit"))
 }
