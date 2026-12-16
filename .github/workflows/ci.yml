@@ -2,7 +2,6 @@ name: Проверка проекта
 
 on:
   pull_request:
-    branches: [main, frontend]
   push:
     branches: [main, frontend]
   workflow_dispatch:
@@ -59,8 +58,21 @@ jobs:
       - name: Проверить код и ресурсы Android Lint
         run: bash ./gradlew --no-daemon :app:lintDebug
 
+      - name: Настроить сервер для тестового APK
+        if: github.event_name == 'pull_request' && matrix.directory == 'frontend'
+        run: cp config/hosted.properties local.properties
+
       - name: Собрать отладочный APK
         run: bash ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Сохранить APK для проверки pull request
+        if: github.event_name == 'pull_request' && matrix.directory == 'frontend'
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-debug-apk
+          path: frontend/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
   android-ui:
     name: UI-тесты на Android-эмуляторе

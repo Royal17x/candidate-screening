@@ -1,0 +1,157 @@
+name: Выпуск Android
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/android-release.yml'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Собрать релизный APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Определить номер версии
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v1.0.1' || github.ref_name }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Тег выпуска должен указывать на коммит из main."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v([1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo "::error::Укажите тег в формате v1.0.1."
+            exit 1
+          fi
+          # v1.0.0 уже опубликован с versionCode 1.
+          version_code=$(((BASH_REMATCH[1] - 1) * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] + 1))
+          if [[ "$version_code" -le 1 ]]; then
+            echo "::error::Номер версии должен быть больше v1.0.0."
+            exit 1
+          fi
+          printf 'name=%s\ncode=%s\n' "${RELEASE_TAG#v}" "$version_code" >> "$GITHUB_OUTPUT"
+
+      - name: Настроить Java 25 и кэш Gradle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-dependency-path: |
+            frontend/**/*.gradle.kts
+            frontend/gradle/libs.versions.toml
+            frontend/gradle/wrapper/gradle-wrapper.properties
+            frontend/gradle/gradle-daemon-jvm.properties
+
+      - name: Настроить Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Установить платформу и инструменты сборки
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Собрать APK с адресом рабочего сервера
+        working-directory: frontend
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          cp config/hosted.properties local.properties
+          bash ./gradlew --no-daemon :app:assembleRelease \
+            "-PreleaseVersionName=$VERSION_NAME" "-PreleaseVersionCode=$VERSION_CODE"
+          apk_metadata=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/release/app-release-unsigned.apk)
+          grep -F "package: name='com.example.aicodescreening' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$apk_metadata"
+
+      - name: Проверить подпись с временным ключом
+        if: github.event_name == 'pull_request'
+        env:
+          ANDROID_KEY_ALIAS: ci-test
+          ANDROID_KEYSTORE_PASSWORD: ci-test-password
+          ANDROID_KEY_PASSWORD: ci-test-password
+        run: |
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/ci-test.p12"
+          keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 1 \
+            -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD -dname "CN=CI Android Release Test"
+          certificate=$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" \
+            -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f1)
+          bash frontend/scripts/sign-apk.sh frontend/app/build/outputs/apk/release/app-release-unsigned.apk \
+            "$RUNNER_TEMP/ci-signed.apk" "$certificate"
+
+      - name: Передать APK на подпись
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-release-unsigned
+          path: frontend/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Подписать APK и опубликовать релиз
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: android-release
+    permissions:
+      contents: write
+    steps:
+      - name: Получить скрипт подписи
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Получить собранный APK
+        uses: actions/download-artifact@v8
+        with:
+          name: android-release-unsigned
+          path: ${{ runner.temp }}/release
+
+      - name: Настроить Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Установить инструменты подписи
+        run: sdkmanager "build-tools;36.0.0"
+
+      - name: Подписать APK ключом приложения
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Добавьте ANDROID_KEYSTORE_BASE64 в секреты android-release}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Добавьте ANDROID_KEYSTORE_PASSWORD в секреты android-release}"
+          : "${ANDROID_KEY_PASSWORD:?Добавьте ANDROID_KEY_PASSWORD в секреты android-release}"
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/android-release.jks"
+          trap 'rm -f -- "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          bash frontend/scripts/sign-apk.sh "$RUNNER_TEMP/release/app-release-unsigned.apk" \
+            "$RUNNER_TEMP/release/AI-Code-Screening-$VERSION_NAME.apk" \
+            dd66791d93f38068dbb26cafac0a168ef100b3d4587088c4ee0ed6f27bb1fbe0
+
+      - name: Опубликовать релиз с подписанным APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/AI-Code-Screening-$VERSION_NAME.apk" \
+            --verify-tag --generate-notes --title "AI Code Screening $VERSION_NAME"
