@@ -95,7 +95,7 @@ jobs:
 
       - name: Передать APK на подпись
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: android-release-unsigned
           path: frontend/app/build/outputs/apk/release/app-release-unsigned.apk
